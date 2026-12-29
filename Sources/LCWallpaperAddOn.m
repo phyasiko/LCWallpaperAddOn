@@ -1,34 +1,38 @@
-// LCWallpaperAddOn: standalone LiveContainer AddOn that paints a wallpaper behind
-// the Apps grid home screen. Loaded from Documents/Tweaks/UIAddOns/*.dylib by the
-// host's TweakLoader; it does not link against or depend on LCGridLayout-slim.
 //
-// The settings entry is injected as a native-looking row at the bottom of the
-// host Settings > Interface (外观) section. There is no second entry in AddOns.
+//  LCWallpaperAddOn
+//  Standalone home-screen wallpaper module for LiveContainer nightly.
+//  Install at: Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib, then restart LiveContainer.
+//
+//  * Wallpaper is installed as LCAppGrid.collection.backgroundView -- the exact native
+//    slot used by LiveContainer's own LCWallpaperView -- so it fills the grid and stays
+//    fixed behind the icons while they scroll. No dependency on LCGridLayout-slim.
+//  * One settings entry is inserted into the native SwiftUI Settings > Interface section
+//    by subclassing the backing UICollectionViewDataSource / Delegate. No entry is
+//    registered with LCUITweakHelper (i.e. no second entry in Add-Ons).
+//
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#import <dlfcn.h>
 #import <math.h>
 #import <string.h>
 
 #pragma mark - Preferences
 
 static NSString *const LCWPrefEnabled = @"LCWallpaper.enabled";
-static NSString *const LCWPrefBlur    = @"LCWallpaper.blur";      // CGFloat 0..1
-static NSString *const LCWPrefDarken  = @"LCWallpaper.darken";    // CGFloat 0..1
+static NSString *const LCWPrefBlur    = @"LCWallpaper.blur";      // 0..1
+static NSString *const LCWPrefDarken  = @"LCWallpaper.darken";    // 0..1
+static NSString *const LCWChangeNote  = @"LCWallpaperDidChangeNotification";
 
 static NSInteger gLCWRevision = 1;
 
-static NSUserDefaults *LCWDefaults(void) {
-    return NSUserDefaults.standardUserDefaults;
-}
+static NSUserDefaults *LCWDefaults(void) { return NSUserDefaults.standardUserDefaults; }
 
 static BOOL LCWEnabled(void) {
-    NSNumber *n = [LCWDefaults() objectForKey:LCWPrefEnabled];
-    return n == nil ? NO : n.boolValue;
+    id n = [LCWDefaults() objectForKey:LCWPrefEnabled];
+    return n ? [n boolValue] : NO;
 }
 
 static CGFloat LCWNumber(NSString *key, CGFloat fallback) {
@@ -59,29 +63,36 @@ static void LCWNotifyChanged(void) {
     gLCWRevision++;
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [[NSNotificationCenter defaultCenter] postNotificationName:@"LCWallpaperDidChangeNotification" object:nil];
+            [NSNotificationCenter.defaultCenter postNotificationName:LCWChangeNote object:nil];
         });
         return;
     }
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCWallpaperDidChangeNotification" object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCWChangeNote object:nil];
+}
+
+static NSString *LCWLoc(NSString *zhHans, NSString *zhHant, NSString *en) {
+    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"";
+    if ([lang hasPrefix:@"zh-Hant"]) return zhHant;
+    if ([lang hasPrefix:@"zh"]) return zhHans;
+    return en;
 }
 
 static NSString *LCWWallpaperTitle(void) {
-    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"";
-    if ([lang hasPrefix:@"zh-Hant"]) return @"主畫面背景圖片";
-    if ([lang hasPrefix:@"zh"]) return @"主屏幕壁纸";
-    return @"Home Screen Wallpaper";
+    return LCWLoc(@"主屏幕壁纸", @"主畫面壁紙", @"Home Screen Wallpaper");
 }
 
 static NSString *LCWStatusText(void) {
-    if (!LCWEnabled()) return @"已关闭";
-    if (!LCWHasWallpaperFile()) return @"未设置";
-    return @"已开启";
+    if (!LCWEnabled()) return LCWLoc(@"已关闭", @"已關閉", @"Off");
+    if (!LCWHasWallpaperFile()) return LCWLoc(@"未设置", @"未設定", @"Not Set");
+    return LCWLoc(@"已开启", @"已開啟", @"On");
 }
 
 #pragma mark - Wallpaper View
 
+static const char kLCWWallpaperKey;
+
 @interface LCWallpaperView : UIView
+@property(nonatomic, weak) UICollectionView *collectionView;
 @property(nonatomic, strong) UIImageView *imageView;
 @property(nonatomic, strong) UIVisualEffectView *blurView;
 @property(nonatomic, strong) UIView *dimView;
@@ -97,6 +108,7 @@ static NSString *LCWStatusText(void) {
         self.backgroundColor = UIColor.clearColor;
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         self.appliedRevision = -1;
 
         _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
@@ -116,14 +128,18 @@ static NSString *LCWStatusText(void) {
         _dimView.userInteractionEnabled = NO;
         _dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self addSubview:_dimView];
+
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(reload)
+                                                   name:LCWChangeNote
+                                                 object:nil];
+        [self reload];
     }
     return self;
 }
 
 - (void)reload {
-    if (self.appliedRevision == gLCWRevision) return;
     self.appliedRevision = gLCWRevision;
-
     UIImage *img = nil;
     if (LCWEnabled() && LCWHasWallpaperFile()) {
         img = [UIImage imageWithContentsOfFile:LCWWallpaperFile()];
@@ -131,7 +147,7 @@ static NSString *LCWStatusText(void) {
     self.imageView.image = img;
 
     CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
-    UIVisualEffect *effect = nil;
+    UIBlurEffect *effect = nil;
     if (blur > 0.70) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
     else if (blur > 0.40) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
     else if (blur > 0.10) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
@@ -143,6 +159,9 @@ static NSString *LCWStatusText(void) {
     self.dimView.hidden = (darken <= 0.001);
 
     self.hidden = (img == nil);
+    if (self.collectionView) {
+        self.collectionView.backgroundColor = self.hidden ? UIColor.systemBackgroundColor : UIColor.clearColor;
+    }
 }
 
 - (void)layoutSubviews {
@@ -152,13 +171,37 @@ static NSString *LCWStatusText(void) {
     self.dimView.frame = self.bounds;
 }
 
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
 @end
 
-#pragma mark - Home-screen attacher
+#pragma mark - Attach wallpaper to LCAppGrid's collection view
 
-static const char kLCWWallpaperKey;
-static const char kLCWOrigBGKey;
-static const char kLCWClearedKey;
+static BOOL LCWNameContains(const char *name, const char *needle) {
+    return name && needle && strstr(name, needle) != NULL;
+}
+
+static BOOL LCWIsAppGridObject(id obj) {
+    if (!obj) return NO;
+    return LCWNameContains(class_getName(object_getClass(obj)), "LCAppGrid");
+}
+
+static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
+    if (!cv) return;
+    LCWallpaperView *wv = objc_getAssociatedObject(cv, &kLCWWallpaperKey);
+    if (![wv isKindOfClass:LCWallpaperView.class]) {
+        wv = [[LCWallpaperView alloc] initWithFrame:cv.bounds];
+        wv.collectionView = cv;
+        objc_setAssociatedObject(cv, &kLCWWallpaperKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSLog(@"[LCWallpaper] attached to app grid collection");
+    }
+    if (!CGRectEqualToRect(wv.frame, cv.bounds)) wv.frame = cv.bounds;
+    if (wv.appliedRevision != gLCWRevision) [wv reload];
+    if (cv.backgroundView != wv) cv.backgroundView = wv;
+    cv.backgroundColor = wv.hidden ? UIColor.systemBackgroundColor : UIColor.clearColor;
+}
 
 static UICollectionView *LCWFindCollectionView(UIView *root) {
     if ([root isKindOfClass:UICollectionView.class]) return (UICollectionView *)root;
@@ -181,55 +224,18 @@ static UICollectionView *LCWFindCollectionView(UIView *root) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         s = [LCWallpaperAttacher new];
-        [[NSNotificationCenter defaultCenter] addObserver:s
-                                                 selector:@selector(handleChange:)
-                                                     name:@"LCWallpaperDidChangeNotification"
-                                                   object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:s
+                                               selector:@selector(handleChange:)
+                                                   name:LCWChangeNote
+                                                 object:nil];
     });
     return s;
 }
 
 - (void)attachToController:(UIViewController *)controller {
-    if (!controller.isViewLoaded) return;
-    UIView *root = controller.view;
-    if (!root) return;
-
-    LCWallpaperView *wv = objc_getAssociatedObject(root, &kLCWWallpaperKey);
-    if (!wv) {
-        wv = [[LCWallpaperView alloc] initWithFrame:root.bounds];
-        wv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        objc_setAssociatedObject(root, &kLCWWallpaperKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    if (!CGRectEqualToRect(wv.frame, root.bounds)) wv.frame = root.bounds;
-    [wv reload];
-
-    // Native home-screen feel: the wallpaper is the bottom-most layer of the whole
-    // controller view and stays fixed while the grid scrolls. The collection view
-    // background is made transparent so the wallpaper shows through behind icons.
-    if (wv.superview != root) {
-        [root insertSubview:wv atIndex:0];
-    } else if (root.subviews.firstObject != wv) {
-        [root sendSubviewToBack:wv];
-    }
-    [self applyBackgroundForRoot:root active:!wv.hidden];
-}
-
-- (void)applyBackgroundForRoot:(UIView *)root active:(BOOL)active {
-    UICollectionView *cv = LCWFindCollectionView(root);
-    if (!cv) return;
-    BOOL cleared = [objc_getAssociatedObject(cv, &kLCWClearedKey) boolValue];
-    if (active) {
-        if (!cleared) {
-            id bg = cv.backgroundColor ?: (id)NSNull.null;
-            objc_setAssociatedObject(cv, &kLCWOrigBGKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            objc_setAssociatedObject(cv, &kLCWClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            cv.backgroundColor = UIColor.clearColor;
-        }
-    } else if (cleared) {
-        id orig = objc_getAssociatedObject(cv, &kLCWOrigBGKey);
-        cv.backgroundColor = (orig == NSNull.null || orig == nil) ? nil : orig;
-        objc_setAssociatedObject(cv, &kLCWClearedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    if (!controller.isViewLoaded || !controller.view) return;
+    UICollectionView *cv = LCWFindCollectionView(controller.view);
+    if (cv) LCWAttachWallpaperToCollection(cv);
 }
 
 - (void)handleChange:(NSNotification *)note {
@@ -248,16 +254,13 @@ static UICollectionView *LCWFindCollectionView(UIView *root) {
 
 - (void)refreshInView:(UIView *)view {
     LCWallpaperView *wv = objc_getAssociatedObject(view, &kLCWWallpaperKey);
-    if ([wv isKindOfClass:LCWallpaperView.class]) {
-        [wv reload];
-        [self applyBackgroundForRoot:view active:!wv.hidden];
-    }
+    if ([wv isKindOfClass:LCWallpaperView.class]) [wv reload];
     for (UIView *sub in [view.subviews copy]) [self refreshInView:sub];
 }
 
 @end
 
-#pragma mark - Hooking LCAppListViewController
+#pragma mark - Hooking LCAppListViewController (fallback attach path)
 
 static IMP gOrigAppListLayout = NULL;
 
@@ -301,6 +304,7 @@ static void LCWInstallAppListHook(void) {
     Class cls = LCWFindClassBySuffix(@"LCAppListViewController");
     if (!cls) return;
     installed = YES;
+    NSLog(@"[LCWallpaper] found %s", class_getName(cls));
 
     SEL sel = NSSelectorFromString(@"viewDidLayoutSubviews");
     Method m = class_getInstanceMethod(cls, sel);
@@ -424,7 +428,7 @@ static void LCWSwizzleListObject(id obj);
     if ((self = [super init])) {
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(configChanged)
-                                                     name:@"LCWallpaperDidChangeNotification"
+                                                     name:LCWChangeNote
                                                    object:nil];
     }
     return self;
@@ -499,20 +503,35 @@ static void LCWSwizzleListObject(id obj);
 }
 
 - (BOOL)isAppGridCollectionView:(UICollectionView *)cv {
-    const char *name = class_getName(object_getClass(cv.delegate));
-    return name && strstr(name, "LCAppGrid") != NULL;
+    return LCWIsAppGridObject(cv.delegate) || LCWIsAppGridObject(cv.dataSource);
 }
 
 - (NSInteger)findInterfaceSectionInCollectionView:(UICollectionView *)cv {
     if ([self isAppGridCollectionView:cv]) return -1;
-    for (NSIndexPath *ip in [cv indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]) {
-        UIView *v = [cv supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:ip];
-        if (v && LCWViewContainsTitle(v)) return ip.section;
+
+    // Ask the dataSource for every section header directly (do not rely on visible
+    // supplementary elements, which are only materialized for on-screen sections).
+    id ds = cv.dataSource;
+    Class base = LCWBaseClass(ds);
+    SEL headerSel = @selector(collectionView:viewForSupplementaryElementOfKind:at:);
+    IMP headerImp = LCWBaseIMP(ds, headerSel);
+    NSInteger sections = [cv numberOfSections];
+    if (headerImp) {
+        for (NSInteger s = 0; s < sections; s++) {
+            UICollectionReusableView *v = ((UICollectionReusableView *(*)(id, SEL, UICollectionView *, NSString *, NSIndexPath *))headerImp)(
+                ds, headerSel, cv, UICollectionElementKindSectionHeader, [NSIndexPath indexPathForItem:0 inSection:s]);
+            if (v && LCWViewContainsTitle(v)) return s;
+        }
     }
+
+    // Fallback: look for the icon-columns stepper in visible cells.
     for (UICollectionViewCell *cell in cv.visibleCells) {
         if (LCWViewContainsStepper(cell)
-            || LCWViewContainsFragment(cell, @"每行图标数")
-            || LCWViewContainsFragment(cell, @"Icons Per Row")) {
+            || LCWViewContainsFragment(cell, @"每行")
+            || LCWViewContainsFragment(cell, @"每列")
+            || LCWViewContainsFragment(cell, @"Icons")
+            || LCWViewContainsFragment(cell, @"深色模式图标")
+            || LCWViewContainsFragment(cell, @"Dark Mode Icon")) {
             NSIndexPath *ip = [cv indexPathForCell:cell];
             if (ip) return ip.section;
         }
@@ -528,7 +547,7 @@ static void LCWSwizzleListObject(id obj);
     }
     for (UITableViewCell *cell in tv.visibleCells) {
         if (LCWViewContainsStepper(cell)
-            || LCWViewContainsFragment(cell, @"每行图标数")
+            || LCWViewContainsFragment(cell, @"每行")
             || LCWViewContainsFragment(cell, @"Icons Per Row")) {
             NSIndexPath *ip = [tv indexPathForCell:cell];
             if (ip) return ip.section;
@@ -538,6 +557,7 @@ static void LCWSwizzleListObject(id obj);
 }
 
 - (void)scanIfNeeded {
+    if (self.targetSection >= 0) return;
     CFTimeInterval now = CFAbsoluteTimeGetCurrent();
     if (now - self.lastScan < 0.15) return;
     self.lastScan = now;
@@ -547,13 +567,10 @@ static void LCWSwizzleListObject(id obj);
     else if (self.tableView) found = [self findInterfaceSectionInTableView:self.tableView];
 
     if (found < 0) return;
-    if (found != self.targetSection) {
-        self.targetSection = found;
-        [self ensureSwizzled];
-        [self scheduleReload];
-    } else {
-        [self ensureSwizzled];
-    }
+    self.targetSection = found;
+    NSLog(@"[LCWallpaper] injected settings row at section %ld", (long)found);
+    [self ensureSwizzled];
+    [self scheduleReload];
 }
 
 @end
@@ -643,7 +660,7 @@ static id LCWCVLogCellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPa
 static void LCWCVLogDidSelectItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
     LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
     if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) {
-        [cv deselectItemAtIndexPath:ip animated:YES];
+        [cv deselectItemAtIndexPath:ip animated:NO];
         [inj openSettingsFromView:cv];
         return;
     }
@@ -727,14 +744,25 @@ static CGFloat LCWTVHeightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath
     return ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))imp)(self, _cmd, tv, ip);
 }
 
-#pragma mark - Layout hooks that drive detection
+#pragma mark - Layout hooks that drive detection and attachment
 
 static IMP gOrigCVLayout = NULL;
 static IMP gOrigTVLayout = NULL;
+static IMP gOrigCVSetDataSource = NULL;
+
+static void LCWCVSetDataSource(id self, SEL _cmd, id dataSource) {
+    if (gOrigCVSetDataSource) ((void (*)(id, SEL, id))gOrigCVSetDataSource)(self, _cmd, dataSource);
+    if (LCWIsAppGridObject(dataSource)) {
+        LCWAttachWallpaperToCollection((UICollectionView *)self);
+    }
+}
 
 static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
     if (gOrigCVLayout) ((void (*)(id, SEL))gOrigCVLayout)(self, _cmd);
     if (!self.window) return;
+    if (LCWIsAppGridObject(self.dataSource) || LCWIsAppGridObject(self.delegate)) {
+        LCWAttachWallpaperToCollection(self);
+    }
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
     if (!inj) {
         inj = [LCWListInjector new];
@@ -762,6 +790,8 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 @interface LCWPreviewCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *wallpaperView;
+@property(nonatomic, strong) UIVisualEffectView *blurOverlay;
+@property(nonatomic, strong) UIView *dimOverlay;
 @end
 
 @implementation LCWPreviewCell
@@ -769,23 +799,53 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         self.selectionStyle = UITableViewCellSelectionStyleNone;
-        _wallpaperView = [UIImageView new];
+        _wallpaperView = [[UIImageView alloc] initWithFrame:CGRectZero];
         _wallpaperView.translatesAutoresizingMaskIntoConstraints = NO;
         _wallpaperView.contentMode = UIViewContentModeScaleAspectFill;
         _wallpaperView.clipsToBounds = YES;
-        _wallpaperView.layer.cornerRadius = 14.0;
-        _wallpaperView.layer.cornerCurve = kCACornerCurveContinuous;
+        _wallpaperView.layer.cornerRadius = 12.0;
         _wallpaperView.backgroundColor = UIColor.secondarySystemFillColor;
         [self.contentView addSubview:_wallpaperView];
+
+        _blurOverlay = [[UIVisualEffectView alloc] initWithEffect:nil];
+        _blurOverlay.translatesAutoresizingMaskIntoConstraints = NO;
+        _blurOverlay.userInteractionEnabled = NO;
+        [_wallpaperView addSubview:_blurOverlay];
+
+        _dimOverlay = [[UIView alloc] initWithFrame:CGRectZero];
+        _dimOverlay.translatesAutoresizingMaskIntoConstraints = NO;
+        _dimOverlay.backgroundColor = UIColor.blackColor;
+        _dimOverlay.userInteractionEnabled = NO;
+        [_wallpaperView addSubview:_dimOverlay];
+
         [NSLayoutConstraint activateConstraints:@[
             [_wallpaperView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
             [_wallpaperView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
             [_wallpaperView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8.0],
             [_wallpaperView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8.0],
-            [_wallpaperView.heightAnchor constraintEqualToConstant:200.0],
+            [_wallpaperView.heightAnchor constraintEqualToConstant:180.0],
+            [_blurOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
+            [_blurOverlay.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
+            [_blurOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
+            [_blurOverlay.bottomAnchor constraintEqualToAnchor:_wallpaperView.bottomAnchor],
+            [_dimOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
+            [_dimOverlay.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
+            [_dimOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
+            [_dimOverlay.bottomAnchor constraintEqualToAnchor:_wallpaperView.bottomAnchor],
         ]];
     }
     return self;
+}
+
+- (void)applyBlur:(CGFloat)blur darken:(CGFloat)darken {
+    UIBlurEffect *effect = nil;
+    if (blur > 0.70) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+    else if (blur > 0.40) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    else if (blur > 0.10) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    self.blurOverlay.effect = effect;
+    self.blurOverlay.hidden = (effect == nil);
+    self.dimOverlay.alpha = darken;
+    self.dimOverlay.hidden = (darken <= 0.001);
 }
 
 @end
@@ -804,6 +864,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         _titleLabel = [UILabel new];
         _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
         _slider = [UISlider new];
+        _slider.continuous = YES;
         _valueLabel = [UILabel new];
         _valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:14.0 weight:UIFontWeightRegular];
         _valueLabel.textColor = UIColor.secondaryLabelColor;
@@ -834,7 +895,6 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 @property(nonatomic, strong) LCWSliderCell *blurCell;
 @property(nonatomic, strong) LCWSliderCell *darkenCell;
 @property(nonatomic, strong) UISwitch *enableSwitch;
-@property(nonatomic, assign) BOOL hasImage;
 @end
 
 @implementation LCWallpaperSettingsController
@@ -845,29 +905,22 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"壁纸";
+    self.title = LCWWallpaperTitle();
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-    self.hasImage = LCWHasWallpaperFile();
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 60.0;
 
     self.previewCell = [[LCWPreviewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 
     self.blurCell = [[LCWSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    self.blurCell.titleLabel.text = @"模糊";
-    self.blurCell.slider.minimumValue = 0.0f;
-    self.blurCell.slider.maximumValue = 1.0f;
+    self.blurCell.titleLabel.text = LCWLoc(@"模糊", @"模糊", @"Blur");
     self.blurCell.slider.value = (float)LCWNumber(LCWPrefBlur, 0.0);
-    self.blurCell.slider.continuous = YES;
     [self.blurCell.slider addTarget:self action:@selector(blurChanged:) forControlEvents:UIControlEventValueChanged];
     self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(self.blurCell.slider.value * 100.0f)];
 
     self.darkenCell = [[LCWSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    self.darkenCell.titleLabel.text = @"变暗";
-    self.darkenCell.slider.minimumValue = 0.0f;
-    self.darkenCell.slider.maximumValue = 1.0f;
+    self.darkenCell.titleLabel.text = LCWLoc(@"变暗", @"變暗", @"Darken");
     self.darkenCell.slider.value = (float)LCWNumber(LCWPrefDarken, 0.0);
-    self.darkenCell.slider.continuous = YES;
     [self.darkenCell.slider addTarget:self action:@selector(darkenChanged:) forControlEvents:UIControlEventValueChanged];
     self.darkenCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(self.darkenCell.slider.value * 100.0f)];
 
@@ -875,7 +928,9 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 }
 
 - (void)refreshPreview {
-    self.previewCell.wallpaperView.image = self.hasImage ? [UIImage imageWithContentsOfFile:LCWWallpaperFile()] : nil;
+    UIImage *img = LCWHasWallpaperFile() ? [UIImage imageWithContentsOfFile:LCWWallpaperFile()] : nil;
+    self.previewCell.wallpaperView.image = img;
+    [self.previewCell applyBlur:LCWNumber(LCWPrefBlur, 0.0) darken:LCWNumber(LCWPrefDarken, 0.0)];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -886,37 +941,36 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     (void)tableView;
     if (section == 0) return 1;
-    if (section == 1) return self.hasImage ? 3 : 2;
+    if (section == 1) return LCWHasWallpaperFile() ? 3 : 2;
     return 2;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     (void)tableView;
-    if (section == 1) return LCWWallpaperTitle();
-    if (section == 2) return @"效果";
+    if (section == 2) return LCWLoc(@"效果", @"效果", @"Adjustments");
     return nil;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     (void)tableView;
-    if (section == 1) return @"壁纸固定在主屏幕图标下方，不随网格滚动。";
-    if (section == 2) return @"模糊和变暗可提升图标与文字在壁纸上的可读性。";
+    if (section == 1) return LCWLoc(@"壁纸固定在主屏幕图标下方，不随网格滚动。",
+                                    @"壁紙固定在主畫面圖示下方，不隨網格滾動。",
+                                    @"The wallpaper stays fixed behind the app grid.");
+    if (section == 2) return LCWLoc(@"模糊和变暗可提升图标与文字在壁纸上的可读性。",
+                                    @"模糊和變暗可提升圖示與文字在壁紙上的可讀性。",
+                                    @"Blur and darkening improve icon and label legibility.");
     return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     (void)tableView;
-    if (indexPath.section == 0) {
-        return self.previewCell;
-    }
-    if (indexPath.section == 2) {
-        return indexPath.row == 0 ? self.blurCell : self.darkenCell;
-    }
+    if (indexPath.section == 0) return self.previewCell;
+    if (indexPath.section == 2) return indexPath.row == 0 ? self.blurCell : self.darkenCell;
 
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
     if (indexPath.row == 0) {
-        UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
-        cfg.text = @"启用主屏幕壁纸";
+        cfg.text = LCWLoc(@"启用主屏幕壁纸", @"啟用主畫面壁紙", @"Home Screen Wallpaper");
         cell.contentConfiguration = cfg;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         UISwitch *toggle = [UISwitch new];
@@ -925,13 +979,14 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         cell.accessoryView = toggle;
         self.enableSwitch = toggle;
     } else if (indexPath.row == 1) {
-        UIListContentConfiguration *cfg = [UIListContentConfiguration valueCellConfiguration];
-        cfg.text = self.hasImage ? @"更换壁纸…" : @"选择壁纸…";
+        cfg = [UIListContentConfiguration valueCellConfiguration];
+        cfg.text = LCWHasWallpaperFile()
+            ? LCWLoc(@"更换壁纸…", @"更換壁紙…", @"Change Wallpaper…")
+            : LCWLoc(@"选择壁纸…", @"選擇壁紙…", @"Choose Wallpaper…");
         cell.contentConfiguration = cfg;
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else {
-        UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
-        cfg.text = @"移除壁纸";
+        cfg.text = LCWLoc(@"移除壁纸", @"移除壁紙", @"Remove Wallpaper");
         cfg.textProperties.color = UIColor.systemRedColor;
         cfg.textProperties.alignment = UIListContentTextAlignmentCenter;
         cell.contentConfiguration = cfg;
@@ -942,11 +997,8 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section != 1) return;
-    if (indexPath.row == 1) {
-        [self presentPicker];
-    } else if (indexPath.row == 2) {
-        [self removeWallpaper];
-    }
+    if (indexPath.row == 1) [self presentPicker];
+    else if (indexPath.row == 2) [self removeWallpaper];
 }
 
 - (void)lcwDone:(id)sender {
@@ -957,14 +1009,15 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 - (void)toggleChanged:(UISwitch *)toggle {
     [LCWDefaults() setBool:toggle.on forKey:LCWPrefEnabled];
     [LCWDefaults() synchronize];
+    [self refreshPreview];
     LCWNotifyChanged();
-    [self.tableView reloadData];
 }
 
 - (void)blurChanged:(UISlider *)slider {
     [LCWDefaults() setDouble:slider.value forKey:LCWPrefBlur];
     [LCWDefaults() synchronize];
     self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
+    [self refreshPreview];
     LCWNotifyChanged();
 }
 
@@ -972,6 +1025,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     [LCWDefaults() setDouble:slider.value forKey:LCWPrefDarken];
     [LCWDefaults() synchronize];
     self.darkenCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
+    [self refreshPreview];
     LCWNotifyChanged();
 }
 
@@ -986,10 +1040,8 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
-    PHPickerResult *result = results.firstObject;
-    if (!result) return;
-    NSItemProvider *provider = result.itemProvider;
-    if (![provider canLoadObjectOfClass:UIImage.class]) return;
+    NSItemProvider *provider = results.firstObject.itemProvider;
+    if (!provider || ![provider canLoadObjectOfClass:UIImage.class]) return;
     __weak LCWallpaperSettingsController *weakSelf = self;
     [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
         (void)error;
@@ -998,31 +1050,22 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         dispatch_async(dispatch_get_main_queue(), ^{
             LCWallpaperSettingsController *strongSelf = weakSelf;
             if (!strongSelf) return;
-            if ([strongSelf saveWallpaper:img]) {
-                strongSelf.hasImage = YES;
-                strongSelf.enableSwitch.on = YES;
-                [strongSelf refreshPreview];
-                [strongSelf.tableView reloadData];
-            }
+            NSData *data = UIImageJPEGRepresentation(img, 0.92);
+            if (!data || ![data writeToFile:LCWWallpaperFile() atomically:YES]) return;
+            [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
+            [LCWDefaults() synchronize];
+            strongSelf.enableSwitch.on = YES;
+            [strongSelf refreshPreview];
+            [strongSelf.tableView reloadData];
+            LCWNotifyChanged();
         });
     }];
-}
-
-- (BOOL)saveWallpaper:(UIImage *)image {
-    NSData *data = UIImageJPEGRepresentation(image, 0.92);
-    if (!data) return NO;
-    if (![data writeToFile:LCWWallpaperFile() atomically:YES]) return NO;
-    [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
-    [LCWDefaults() synchronize];
-    LCWNotifyChanged();
-    return YES;
 }
 
 - (void)removeWallpaper {
     [[NSFileManager defaultManager] removeItemAtPath:LCWWallpaperFile() error:nil];
     [LCWDefaults() setBool:NO forKey:LCWPrefEnabled];
     [LCWDefaults() synchronize];
-    self.hasImage = NO;
     self.enableSwitch.on = NO;
     [self refreshPreview];
     [self.tableView reloadData];
@@ -1052,6 +1095,12 @@ __attribute__((constructor))
 static void LCWallpaperAddOnInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        NSLog(@"[LCWallpaper] installing");
+        Method setDS = class_getInstanceMethod(UICollectionView.class, @selector(setDataSource:));
+        if (setDS) {
+            gOrigCVSetDataSource = method_getImplementation(setDS);
+            method_setImplementation(setDS, (IMP)LCWCVSetDataSource);
+        }
         Method cvLayout = class_getInstanceMethod(UICollectionView.class, @selector(layoutSubviews));
         if (cvLayout) {
             gOrigCVLayout = method_getImplementation(cvLayout);

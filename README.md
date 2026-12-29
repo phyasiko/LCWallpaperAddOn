@@ -1,31 +1,31 @@
 # LCWallpaperAddOn
 
-独立的 LiveContainer AddOn 模块，用于给 LiveContainer 3.8.x 的 Apps 网格主屏幕加上**原生观感的主屏幕壁纸**（固定在最底层、不随网格滚动）。
+独立的 LiveContainer 主屏幕壁纸 **dylib 模块**（不是 IPA，也不依赖 `LCGridLayout-slim`），适配 LiveContainer nightly 已原生网格化的 Apps 主屏。
 
 ## 功能
 
-- 壁纸铺满主屏幕并固定在图标网格下方（UICollectionView 背景透明，壁纸视图位于最底层）
-- 模糊、变暗可调，保证图标与文字可读性
-- 通过系统 Photos 选择器（PHPicker，无需相册权限）选取图片
-- 设置入口注入到宿主「设置 → 外观」区块底部，作为一行原生的 SwiftUI 列表项（不是 AddOns 里的第二个入口）
-- 不链接、不依赖 `LCGridLayout-slim`
+- 壁纸直接作为 `LCAppGrid.collection.backgroundView` 安装，与原生实现同一层级：铺满主屏、固定在图标下方、不随网格滚动
+- 模糊 / 变暗可调，实时预览，保证图标与文字可读性
+- 使用系统 `PHPicker` 选图，无需相册权限；图片与偏好保存在 App Support / UserDefaults
+- **唯一设置入口**：注入到原生「设置 → 外观」区块（每行图标数附近），不向 `LCUITweakHelper` 注册第二个入口，不在「插件管理」重复出现
+- 中 / 繁 / 英文案
 
 ## 安装
 
-把编译出的 `LCWallpaperAddOn.dylib` 放到 LiveContainer 的：
+将 CI 产出的 `LCWallpaperAddOn.dylib` 放到 LiveContainer 的：
 
 ```
 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib
 ```
 
-重启 LiveContainer，在「设置 → 外观」区块最下方即可看到「主屏幕壁纸」入口。
+重启 LiveContainer，进入「设置 → 外观」，在底部即可看到「主屏幕壁纸」。
 
 ## 构建
 
-CI（GitHub Actions macOS runner）运行 `scripts/build.sh`，需要完整 Xcode：
+GitHub Actions（macOS runner）运行 `scripts/build.sh`：
 
 ```bash
 bash scripts/build.sh
 ```
 
-产物位于 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+）。
+产物 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。
