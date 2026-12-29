@@ -252,29 +252,41 @@ static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     if (cv.showsVerticalScrollIndicator) cv.showsVerticalScrollIndicator = NO;
 }
 
-// LCAppIconCell.swift:66 sets icon.backgroundColor = .secondarySystemBackground on
-// the UIImageView that fills icon.frame. In dark mode this tile is near-black and is
-// captured into drag/drop previews (previewPath == icon.frame), showing a black
-// square around the icon on drop. Clear that tile once per cell instance.
-static const char kLCWIconTileClearedKey;
-static BOOL LCWIsAppIconCell(id obj) {
-    static const char s1[] = "LCAppIconCell", s2[] = "LCAppIconCellC";
-    return LCWHasClassSuffix(obj, s1, sizeof(s1) - 1)
-        || LCWHasClassSuffix(obj, s2, sizeof(s2) - 1);
+// LCAppGridView.init sets collection.dropDelegate = self without implementing
+// collectionView:dropPreviewParametersForItemAtIndexPath:. coordinator.drop(_:toItemAt:)
+// then uses default drop preview parameters whose backgroundColor is nil, so UIKit
+// draws an opaque near-black backdrop over the whole cell bounds during the drop
+// animation. UICollectionView caches delegate capabilities at assignment time, so
+// the method must exist BEFORE setDropDelegate: runs.
+// Note the exact UIKit ObjC selectors end with "AtIndexPath:" (not "At:"); using
+// the wrong selector is why the previous preview-hook attempt was never called.
+static IMP gOrigCVSetDropDelegate = NULL;
+static IMP gOrigDragPreviewParams = NULL;
+
+static UIDragPreviewParameters *LCWDropPreviewParameters(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    UIDragPreviewParameters *p = nil;
+    if (gOrigDragPreviewParams) {
+        p = ((UIDragPreviewParameters *(*)(id, SEL, UICollectionView *, NSIndexPath *))gOrigDragPreviewParams)(
+            self, @selector(collectionView:dragPreviewParametersForItemAtIndexPath:), cv, ip);
+    }
+    if (!p) p = [[UIDragPreviewParameters alloc] init];
+    p.backgroundColor = UIColor.clearColor;
+    return p;
 }
 
-static void LCWClearAppIconTileBackground(UICollectionView *cv) {
-    for (UICollectionViewCell *cell in cv.visibleCells) {
-        if (!LCWIsAppIconCell(cell)) continue;
-        if (objc_getAssociatedObject(cell, &kLCWIconTileClearedKey)) continue;
-        // contentView.subviews order in LCAppIconCell.init is [icon, name, badges].
-        for (UIView *sub in cell.contentView.subviews) {
-            if ([sub isKindOfClass:UIImageView.class]) {
-                sub.backgroundColor = UIColor.clearColor;
-                break;
-            }
+static void LCWCVSetDropDelegate(UICollectionView *self, SEL _cmd, id delegate) {
+    if (LCWIsAppGridObject(delegate)) {
+        Class cls = object_getClass(delegate);
+        SEL dragSel = @selector(collectionView:dragPreviewParametersForItemAtIndexPath:);
+        Method dragMethod = class_getInstanceMethod(cls, dragSel);
+        if (dragMethod) gOrigDragPreviewParams = method_getImplementation(dragMethod);
+        SEL dropSel = @selector(collectionView:dropPreviewParametersForItemAtIndexPath:);
+        if (!class_getInstanceMethod(cls, dropSel)) {
+            class_addMethod(cls, dropSel, (IMP)LCWDropPreviewParameters, "@@:@@");
         }
-        objc_setAssociatedObject(cell, &kLCWIconTileClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (gOrigCVSetDropDelegate) {
+        ((void (*)(id, SEL, id))gOrigCVSetDropDelegate)(self, _cmd, delegate);
     }
 }
 
@@ -657,7 +669,6 @@ static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
     if (!self.window) return;
     if (LCWIsAppGridObject(self.dataSource) || LCWIsAppGridObject(self.delegate)) {
         LCWAttachWallpaperToCollection(self);
-        LCWClearAppIconTileBackground(self);
         return;
     }
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
@@ -1035,6 +1046,11 @@ static void LCWallpaperAddOnInstall(void) {
         if (setDS) {
             gOrigCVSetDataSource = method_getImplementation(setDS);
             method_setImplementation(setDS, (IMP)LCWCVSetDataSource);
+        }
+        Method setDD = class_getInstanceMethod(UICollectionView.class, @selector(setDropDelegate:));
+        if (setDD) {
+            gOrigCVSetDropDelegate = method_getImplementation(setDD);
+            method_setImplementation(setDD, (IMP)LCWCVSetDropDelegate);
         }
         Method cvLayout = class_getInstanceMethod(UICollectionView.class, @selector(layoutSubviews));
         if (cvLayout) {
