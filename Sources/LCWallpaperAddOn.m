@@ -933,7 +933,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
         cfg.text = @"移除壁纸";
         cfg.textProperties.color = UIColor.systemRedColor;
-        cfg.textProperties.alignment = UIListContentConfigurationTextAlignmentCenter;
+        cfg.textProperties.alignment = UIListContentTextAlignmentCenter;
         cell.contentConfiguration = cfg;
     }
     return cell;
