@@ -59,14 +59,54 @@ static BOOL LCWHasWallpaperFile(void) {
 }
 
 static void LCWNotifyChanged(void) {
-    gLCWRevision++;
+    void (^post)(void) = ^{
+        gLCWRevision++;
+        [NSNotificationCenter.defaultCenter postNotificationName:LCWChangeNote object:nil];
+    };
     if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [NSNotificationCenter.defaultCenter postNotificationName:LCWChangeNote object:nil];
-        });
+        dispatch_async(dispatch_get_main_queue(), post);
         return;
     }
-    [NSNotificationCenter.defaultCenter postNotificationName:LCWChangeNote object:nil];
+    post();
+}
+
+// Cache the decoded wallpaper image so slider changes do not re-read wallpaper.jpg
+// on the main thread. The signature is the file's mtime + size; callers that write
+// the file also call LCWWallpaperImageInvalidate().
+static UIImage *gLCWWallpaperImage = nil;
+static NSString *gLCWWallpaperSignature = nil;
+
+static void LCWWallpaperImageInvalidate(void) {
+    gLCWWallpaperImage = nil;
+    gLCWWallpaperSignature = nil;
+}
+
+static UIImage *LCWWallpaperImage(void) {
+    if (!LCWEnabled()) {
+        LCWWallpaperImageInvalidate();
+        return nil;
+    }
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:LCWWallpaperFile() error:nil];
+    if (!attrs) {
+        LCWWallpaperImageInvalidate();
+        return nil;
+    }
+    NSDate *mtime = attrs[NSFileModificationDate];
+    NSString *sig = [NSString stringWithFormat:@"%.9f-%llu",
+                     mtime ? mtime.timeIntervalSinceReferenceDate : 0.0,
+                     (unsigned long long)[attrs[NSFileSize] unsignedLongLongValue]];
+    if (gLCWWallpaperImage && [gLCWWallpaperSignature isEqualToString:sig]) return gLCWWallpaperImage;
+    UIImage *img = [UIImage imageWithContentsOfFile:LCWWallpaperFile()];
+    gLCWWallpaperImage = img;
+    gLCWWallpaperSignature = img ? sig : nil;
+    return img;
+}
+
+static UIBlurEffect *LCWBlurEffect(CGFloat blur) {
+    if (blur > 0.70) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+    if (blur > 0.40) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    if (blur > 0.10) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    return nil;
 }
 
 static NSString *LCWLoc(NSString *zhHans, NSString *zhHant, NSString *en) {
@@ -139,17 +179,11 @@ static const char kLCWWallpaperKey;
 
 - (void)reload {
     self.appliedRevision = gLCWRevision;
-    UIImage *img = nil;
-    if (LCWEnabled() && LCWHasWallpaperFile()) {
-        img = [UIImage imageWithContentsOfFile:LCWWallpaperFile()];
-    }
+    UIImage *img = LCWWallpaperImage();
     self.imageView.image = img;
 
     CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
-    UIBlurEffect *effect = nil;
-    if (blur > 0.70) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    else if (blur > 0.40) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    else if (blur > 0.10) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    UIBlurEffect *effect = LCWBlurEffect(blur);
     self.blurView.effect = effect;
     self.blurView.hidden = (effect == nil);
 
@@ -200,6 +234,8 @@ static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     if (wv.appliedRevision != gLCWRevision) [wv reload];
     if (cv.backgroundView != wv) cv.backgroundView = wv;
     cv.backgroundColor = wv.hidden ? UIColor.systemBackgroundColor : UIColor.clearColor;
+    // Hide the home grid's vertical scroll indicator without touching other lists.
+    if (cv.showsVerticalScrollIndicator) cv.showsVerticalScrollIndicator = NO;
 }
 
 #pragma mark - Settings row injection into the host's SwiftUI Settings list
@@ -658,10 +694,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 }
 
 - (void)applyBlur:(CGFloat)blur darken:(CGFloat)darken {
-    UIBlurEffect *effect = nil;
-    if (blur > 0.70) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    else if (blur > 0.40) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    else if (blur > 0.10) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    UIBlurEffect *effect = LCWBlurEffect(blur);
     self.blurOverlay.effect = effect;
     self.blurOverlay.hidden = (effect == nil);
     self.dimOverlay.alpha = darken;
@@ -748,8 +781,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 }
 
 - (void)refreshPreview {
-    UIImage *img = LCWHasWallpaperFile() ? [UIImage imageWithContentsOfFile:LCWWallpaperFile()] : nil;
-    self.previewCell.wallpaperView.image = img;
+    self.previewCell.wallpaperView.image = LCWWallpaperImage();
     [self.previewCell applyBlur:LCWNumber(LCWPrefBlur, 0.0) darken:LCWNumber(LCWPrefDarken, 0.0)];
 }
 
@@ -835,7 +867,6 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)blurChanged:(UISlider *)slider {
     [LCWDefaults() setDouble:slider.value forKey:LCWPrefBlur];
-    [LCWDefaults() synchronize];
     self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
     [self refreshPreview];
     LCWNotifyChanged();
@@ -843,7 +874,6 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)darkenChanged:(UISlider *)slider {
     [LCWDefaults() setDouble:slider.value forKey:LCWPrefDarken];
-    [LCWDefaults() synchronize];
     self.darkenCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
     [self refreshPreview];
     LCWNotifyChanged();
@@ -872,6 +902,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
             if (!strongSelf) return;
             NSData *data = UIImageJPEGRepresentation(img, 0.92);
             if (!data || ![data writeToFile:LCWWallpaperFile() atomically:YES]) return;
+            LCWWallpaperImageInvalidate();
             [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
             [LCWDefaults() synchronize];
             strongSelf.enableSwitch.on = YES;
@@ -884,6 +915,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)removeWallpaper {
     [[NSFileManager defaultManager] removeItemAtPath:LCWWallpaperFile() error:nil];
+    LCWWallpaperImageInvalidate();
     [LCWDefaults() setBool:NO forKey:LCWPrefEnabled];
     [LCWDefaults() synchronize];
     self.enableSwitch.on = NO;
@@ -909,6 +941,26 @@ static void LCWOpenWallpaperSettings(UIViewController *host) {
     [host presentViewController:wrap animated:YES completion:nil];
 }
 
+#pragma mark - Hide the App counter at its localization source
+
+// LCAppListView builds the footer with "lc.appList.appCounter %lld".localizeWithFormat(count).
+// Shared.swift:211-227 shows .loc calls NSLocalizedString / Bundle.localizedString(forKey:...),
+// both of which go through -[NSBundle localizedStringForKey:value:table:]. Returning @"" for
+// this single key hides the counter in every language, leaves hideAppTip / installTip /
+// manageInPrimaryTip intact, and never parses rendered text or touches private SwiftUI views.
+static IMP gOrigBundleLocalizedString = NULL;
+static IMP gOrigMainBundleLocalizedString = NULL;
+static Class gMainBundleClass = Nil;
+
+static NSString *LCWBundleLocalizedString(id self, SEL _cmd, NSString *key, NSString *value, NSString *table) {
+    IMP orig = (gMainBundleClass && object_getClass(self) == gMainBundleClass && gOrigMainBundleLocalizedString)
+               ? gOrigMainBundleLocalizedString : gOrigBundleLocalizedString;
+    if ([key isEqualToString:@"lc.appList.appCounter %lld"]) return @"";
+    if (!orig) return value ?: key;
+    return ((NSString *(*)(id, SEL, NSString *, NSString *, NSString *))orig)(
+        self, _cmd, key, value, table);
+}
+
 #pragma mark - Install
 
 __attribute__((constructor))
@@ -916,6 +968,23 @@ static void LCWallpaperAddOnInstall(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSLog(@"[LCWallpaper] installing");
+        SEL locSel = @selector(localizedStringForKey:value:table:);
+        Method loc = class_getInstanceMethod(NSBundle.class, locSel);
+        if (loc) {
+            gOrigBundleLocalizedString = method_getImplementation(loc);
+            method_setImplementation(loc, (IMP)LCWBundleLocalizedString);
+        }
+        // Handle the case where mainBundle is a private NSBundle subclass overriding the method.
+        Class mbCls = object_getClass(NSBundle.mainBundle);
+        if (mbCls && mbCls != NSBundle.class) {
+            Method mbLoc = class_getInstanceMethod(mbCls, locSel);
+            IMP mbImp = mbLoc ? method_getImplementation(mbLoc) : NULL;
+            if (mbImp && mbImp != gOrigBundleLocalizedString && mbImp != (IMP)LCWBundleLocalizedString) {
+                gOrigMainBundleLocalizedString = mbImp;
+                gMainBundleClass = mbCls;
+                method_setImplementation(mbLoc, (IMP)LCWBundleLocalizedString);
+            }
+        }
         Method setDS = class_getInstanceMethod(UICollectionView.class, @selector(setDataSource:));
         if (setDS) {
             gOrigCVSetDataSource = method_getImplementation(setDS);
