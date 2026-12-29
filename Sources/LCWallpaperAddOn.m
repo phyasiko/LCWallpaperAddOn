@@ -238,26 +238,54 @@ static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     if (cv.showsVerticalScrollIndicator) cv.showsVerticalScrollIndicator = NO;
 }
 
-static const char kLCWCellBgClearedKey;
+// LCAppGridView.swift sets backgroundColor = .clear for context-menu previews but
+// leaves it unset for drag/drop preview parameters. UIKit then draws a dark default
+// preview background on drop. Force a clear background on LCAppGrid's preview
+// parameters only, without touching any other drag source.
+static IMP gOrigDragPreviewParams = NULL;
+static IMP gOrigDropPreviewParams = NULL;
 
-// LCAppIconCell does not set backgroundColor or selectedBackgroundView explicitly,
-// so UIKit can apply a dark default background to a cell during a drag/drop move.
-// Clear both once per cell instance so the wallpaper shows through while reordering.
-static void LCWClearAppIconCellBackgrounds(UICollectionView *cv) {
-    for (UICollectionViewCell *cell in cv.visibleCells) {
-        if (objc_getAssociatedObject(cell, &kLCWCellBgClearedKey)) continue;
-        const char *name = class_getName(object_getClass(cell));
-        if (!name) continue;
-        size_t len = strlen(name);
-        const char *s1 = "LCAppIconCell", *s2 = "LCAppIconCellC";
-        size_t l1 = strlen(s1), l2 = strlen(s2);
-        BOOL match = (len >= l1 && strcmp(name + len - l1, s1) == 0)
-                  || (len >= l2 && strcmp(name + len - l2, s2) == 0);
-        if (!match) continue;
-        cell.backgroundColor = UIColor.clearColor;
-        cell.selectedBackgroundView = nil;
-        objc_setAssociatedObject(cell, &kLCWCellBgClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+static UIDragPreviewParameters *LCWClearPreviewParams(UIDragPreviewParameters *p) {
+    if (!p) p = [[UIDragPreviewParameters alloc] init];
+    p.backgroundColor = UIColor.clearColor;
+    return p;
+}
+
+static UIDragPreviewParameters *LCWDragPreviewParams(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    UIDragPreviewParameters *p = gOrigDragPreviewParams
+        ? ((UIDragPreviewParameters *(*)(id, SEL, UICollectionView *, NSIndexPath *))gOrigDragPreviewParams)(self, _cmd, cv, ip)
+        : nil;
+    return LCWClearPreviewParams(p);
+}
+
+static UIDragPreviewParameters *LCWDropPreviewParams(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    UIDragPreviewParameters *p = gOrigDropPreviewParams
+        ? ((UIDragPreviewParameters *(*)(id, SEL, UICollectionView *, NSIndexPath *))gOrigDropPreviewParams)(self, _cmd, cv, ip)
+        : nil;
+    return LCWClearPreviewParams(p);
+}
+
+static void LCWInstallAppGridDragPreviewFix(UICollectionView *cv) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id dragDel = cv.dragDelegate;
+        if (!LCWIsAppGridObject(dragDel)) return;
+        Class cls = object_getClass(dragDel);
+        SEL dragSel = @selector(collectionView:dragPreviewParametersForItemAt:);
+        Method m = class_getInstanceMethod(cls, dragSel);
+        if (m) {
+            gOrigDragPreviewParams = method_getImplementation(m);
+            method_setImplementation(m, (IMP)LCWDragPreviewParams);
+        }
+        SEL dropSel = @selector(collectionView:dropPreviewParametersForItemAt:);
+        Method dm = class_getInstanceMethod(cls, dropSel);
+        if (dm) {
+            gOrigDropPreviewParams = method_getImplementation(dm);
+            method_setImplementation(dm, (IMP)LCWDropPreviewParams);
+        } else {
+            class_addMethod(cls, dropSel, (IMP)LCWDropPreviewParams, "@@:@@");
+        }
+    });
 }
 
 #pragma mark - Settings row injection into the host's SwiftUI Settings list
@@ -639,7 +667,7 @@ static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
     if (!self.window) return;
     if (LCWIsAppGridObject(self.dataSource) || LCWIsAppGridObject(self.delegate)) {
         LCWAttachWallpaperToCollection(self);
-        LCWClearAppIconCellBackgrounds(self);
+        LCWInstallAppGridDragPreviewFix(self);
         return;
     }
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
