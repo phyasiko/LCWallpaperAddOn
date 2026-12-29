@@ -69,6 +69,8 @@ bash scripts/build.sh
 
 产物为 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。版本号维护在 `VERSION`，CI 以 `v<VERSION>` 命名发布并更新同名资产。
 
+CI 为单作业 Intel runner（默认 `macos-15-intel` 交叉编译固定输出 arm64；主标签拥堵时在 Actions 手动 `Run workflow` 改选 `macos-26-intel`），并校验架构、ad-hoc 签名、`SHA256SUMS.txt` 与安装标记。
+
 ## 版本
 
 | 版本 | 说明 |

@@ -2,63 +2,108 @@ name: build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner 标签（默认 macos-15-intel；主标签排队过久时可改选 macos-26-intel）'
+        required: false
+        default: macos-15-intel
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-26-intel
 
 permissions:
   contents: write
 
+# 同一分支只保留一个在途构建：正在运行的任务不会被打断，重复触发只会替换排队中的那一个。
+# 注意：排队期间再次 dispatch 会取消上一个 pending 运行，等于重新排队；触发一次后请等待调度。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
-    runs-on: macos-15
+    name: build (${{ inputs.runner || 'macos-15-intel' }})
+    # 单作业顺序执行，固定使用 Intel runner 交叉编译为 arm64（Intel 池与 arm64 池容量相互独立）。
+    # 不使用 macOS arm64 标签（macos-15 / macos-26 / macos-latest）：该容量池在高峰期长期排队。
+    # 也不做多标签并行抢占：未抢到 runner 的兄弟作业会一直停留在 queued，Actions 没有单作业取消接口，
+    # 整个运行无法收尾；现在作业结束即运行结束，主标签拥堵时用 workflow_dispatch 手动改选标签。
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Show Xcode
         run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-path
 
       - name: Build dylib
-        run: bash scripts/build.sh 2>&1 | tee build.log
+        run: |
+          set -euo pipefail
+          bash scripts/build.sh 2>&1 | tee build.log
 
       - name: Verify
         run: |
+          set -euo pipefail
           file dist/LCWallpaperAddOn.dylib
-          xcrun lipo -archs dist/LCWallpaperAddOn.dylib
-          codesign --verify --strict --verbose=2 dist/LCWallpaperAddOn.dylib || true
-          shasum -a 256 dist/LCWallpaperAddOn.dylib | tee SHA256SUMS.txt
+          ARCHS="$(xcrun lipo -archs dist/LCWallpaperAddOn.dylib)"
+          echo "archs: $ARCHS"
+          test "$ARCHS" = "arm64"
+          codesign --verify --strict --verbose=2 dist/LCWallpaperAddOn.dylib
+          ( cd dist && shasum -a 256 LCWallpaperAddOn.dylib > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt )
+          grep -aq "LCWallpaperAddOnInstalledMarker" dist/LCWallpaperAddOn.dylib
+          echo "VERIFY OK: arm64, ad-hoc signed, valid SHA256SUMS, has install marker"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: LCWallpaperAddOn-dylib
           path: |
             dist/LCWallpaperAddOn.dylib
-            SHA256SUMS.txt
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Upload log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Publish Release
+        if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
           VERSION="$(tr -d ' \r\n' < VERSION)"
-          if [ -z "$VERSION" ]; then
-            echo "VERSION file is empty" >&2
-            exit 1
-          fi
+          case "$VERSION" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Invalid VERSION: $VERSION" >&2; exit 1 ;;
+          esac
           TAG="v${VERSION}"
           NOTES="LiveContainer 主屏幕壁纸模块 v${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          RELEASE_DIR="${RUNNER_TEMP}/lcwallpaper-release"
+          mkdir -p "$RELEASE_DIR"
+          cp dist/LCWallpaperAddOn.dylib "$RELEASE_DIR/LCWallpaperAddOn.dylib"
+          cp dist/SHA256SUMS.txt "$RELEASE_DIR/SHA256SUMS.txt"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt --clobber
+            gh release upload "$TAG" \
+              "$RELEASE_DIR/LCWallpaperAddOn.dylib" \
+              "$RELEASE_DIR/SHA256SUMS.txt" --clobber
           else
-            gh release create "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt \
+            gh release create "$TAG" \
+              "$RELEASE_DIR/LCWallpaperAddOn.dylib" \
+              "$RELEASE_DIR/SHA256SUMS.txt" \
               --title "v${VERSION}" \
               --notes "$NOTES" \
               --target "$TARGET_SHA"
