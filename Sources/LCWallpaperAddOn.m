@@ -190,11 +190,13 @@ static const char kLCWWallpaperKey;
 - (void)reload {
     self.appliedRevision = gLCWRevision;
     UIImage *img = LCWWallpaperImage();
-    self.imageView.image = img;
+    if (self.imageView.image != img) self.imageView.image = img;
 
     CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
     UIBlurEffect *effect = LCWBlurEffect(blur);
-    self.blurView.effect = effect;
+    // LCWBlurEffect returns cached instances, so a pointer check skips redundant
+    // effect reassignments while dragging a slider inside the same tier.
+    if (self.blurView.effect != effect) self.blurView.effect = effect;
     self.blurView.hidden = (effect == nil);
 
     CGFloat darken = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefDarken, 0.0)));
@@ -337,6 +339,7 @@ static void LCWOpenWallpaperSettings(UIViewController *host);
 @property (nonatomic, assign) NSInteger targetSection;
 @property (nonatomic, assign) CFTimeInterval lastScan;
 @property (nonatomic, assign) BOOL reloadScheduled;
+@property (nonatomic, assign) BOOL reloadPending;
 - (NSInteger)originalItemCountForCollectionView:(UICollectionView *)cv;
 - (UICollectionViewCell *)wallpaperCellForCollectionView:(UICollectionView *)cv indexPath:(NSIndexPath *)ip;
 - (UITableViewCell *)wallpaperCellForTableView:(UITableView *)tv indexPath:(NSIndexPath *)ip;
@@ -421,8 +424,17 @@ static void LCWSwizzleListObject(id obj);
         LCWListInjector *strongSelf = weakSelf;
         if (!strongSelf) return;
         strongSelf.reloadScheduled = NO;
-        if (strongSelf.collectionView.window) [strongSelf.collectionView reloadData];
-        else if (strongSelf.tableView.window) [strongSelf.tableView reloadData];
+        UICollectionView *cv = strongSelf.collectionView;
+        if (cv) {
+            if (cv.window) { strongSelf.reloadPending = NO; [cv reloadData]; }
+            else strongSelf.reloadPending = YES;
+            return;
+        }
+        UITableView *tv = strongSelf.tableView;
+        if (tv) {
+            if (tv.window) { strongSelf.reloadPending = NO; [tv reloadData]; }
+            else strongSelf.reloadPending = YES;
+        }
     });
 }
 
@@ -679,6 +691,10 @@ static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
         objc_setAssociatedObject(self, &kLCWInjectorKey, inj, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [inj scanIfNeeded];
+    // The settings list is off-screen while our own page is pushed on top. A
+    // config change then marks reloadPending and is flushed once the list returns
+    // to a window, so the row's status text never stays stale.
+    if (inj.targetSection >= 0 && inj.reloadPending) [inj scheduleReload];
 }
 
 static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
@@ -692,6 +708,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         objc_setAssociatedObject(self, &kLCWInjectorKey, inj, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [inj scanIfNeeded];
+    if (inj.targetSection >= 0 && inj.reloadPending) [inj scheduleReload];
 }
 
 #pragma mark - Wallpaper settings page
@@ -747,7 +764,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 - (void)applyBlur:(CGFloat)blur darken:(CGFloat)darken {
     UIBlurEffect *effect = LCWBlurEffect(blur);
-    self.blurOverlay.effect = effect;
+    if (self.blurOverlay.effect != effect) self.blurOverlay.effect = effect;
     self.blurOverlay.hidden = (effect == nil);
     self.dimOverlay.alpha = darken;
     self.dimOverlay.hidden = (darken <= 0.001);
@@ -945,22 +962,26 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     NSItemProvider *provider = results.firstObject.itemProvider;
     if (!provider || ![provider canLoadObjectOfClass:UIImage.class]) return;
     __weak LCWallpaperSettingsController *weakSelf = self;
+    NSString *path = LCWWallpaperFile();
     [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
         (void)error;
         UIImage *img = [object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
         if (!img) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            LCWallpaperSettingsController *strongSelf = weakSelf;
-            if (!strongSelf) return;
+        // JPEG encoding and disk write can take tens of milliseconds for large
+        // photos, so keep them off the main thread and only bounce back for UI.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSData *data = UIImageJPEGRepresentation(img, 0.92);
-            if (!data || ![data writeToFile:LCWWallpaperFile() atomically:YES]) return;
-            LCWWallpaperImageInvalidate();
-            [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
-            [LCWDefaults() synchronize];
-            strongSelf.enableSwitch.on = YES;
-            [strongSelf refreshPreview];
-            [strongSelf.tableView reloadData];
-            LCWNotifyChanged();
+            if (!data || ![data writeToFile:path atomically:YES]) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LCWallpaperSettingsController *strongSelf = weakSelf;
+                LCWWallpaperImageInvalidate();
+                [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
+                [LCWDefaults() synchronize];
+                strongSelf.enableSwitch.on = YES;
+                [strongSelf refreshPreview];
+                [strongSelf.tableView reloadData];
+                LCWNotifyChanged();
+            });
         });
     }];
 }
