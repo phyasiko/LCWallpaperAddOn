@@ -12,9 +12,7 @@
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
-#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
-#import <objc/message.h>
 #import <math.h>
 #import <string.h>
 
@@ -74,11 +72,13 @@ static void LCWNotifyChanged(void) {
 // on the main thread. The signature is the file's mtime + size; callers that write
 // the file also call LCWWallpaperImageInvalidate().
 static UIImage *gLCWWallpaperImage = nil;
-static NSString *gLCWWallpaperSignature = nil;
+static NSDate *gLCWWallpaperMTime = nil;
+static unsigned long long gLCWWallpaperSize = 0;
 
 static void LCWWallpaperImageInvalidate(void) {
     gLCWWallpaperImage = nil;
-    gLCWWallpaperSignature = nil;
+    gLCWWallpaperMTime = nil;
+    gLCWWallpaperSize = 0;
 }
 
 static UIImage *LCWWallpaperImage(void) {
@@ -92,20 +92,30 @@ static UIImage *LCWWallpaperImage(void) {
         return nil;
     }
     NSDate *mtime = attrs[NSFileModificationDate];
-    NSString *sig = [NSString stringWithFormat:@"%.9f-%llu",
-                     mtime ? mtime.timeIntervalSinceReferenceDate : 0.0,
-                     (unsigned long long)[attrs[NSFileSize] unsignedLongLongValue]];
-    if (gLCWWallpaperImage && [gLCWWallpaperSignature isEqualToString:sig]) return gLCWWallpaperImage;
+    unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+    if (gLCWWallpaperImage &&
+        size == gLCWWallpaperSize &&
+        (mtime == gLCWWallpaperMTime || [mtime isEqualToDate:gLCWWallpaperMTime])) {
+        return gLCWWallpaperImage;
+    }
     UIImage *img = [UIImage imageWithContentsOfFile:LCWWallpaperFile()];
     gLCWWallpaperImage = img;
-    gLCWWallpaperSignature = img ? sig : nil;
+    gLCWWallpaperMTime = img ? mtime : nil;
+    gLCWWallpaperSize = img ? size : 0;
     return img;
 }
 
 static UIBlurEffect *LCWBlurEffect(CGFloat blur) {
-    if (blur > 0.70) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-    if (blur > 0.40) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    if (blur > 0.10) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    static UIBlurEffect *material = nil, *thin = nil, *ultraThin = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        material = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        thin = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+        ultraThin = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    });
+    if (blur > 0.70) return material;
+    if (blur > 0.40) return thin;
+    if (blur > 0.10) return ultraThin;
     return nil;
 }
 
@@ -212,13 +222,17 @@ static const char kLCWWallpaperKey;
 
 #pragma mark - Attach wallpaper to LCAppGrid's collection view
 
-static BOOL LCWIsAppGridObject(id obj) {
+static BOOL LCWHasClassSuffix(id obj, const char *suffix, size_t slen) {
     if (!obj) return NO;
     const char *name = class_getName(object_getClass(obj));
     if (!name) return NO;
-    const char *suffix = "LCAppGrid";
-    size_t len = strlen(name), slen = strlen(suffix);
+    size_t len = strlen(name);
     return len >= slen && strcmp(name + len - slen, suffix) == 0;
+}
+
+static BOOL LCWIsAppGridObject(id obj) {
+    static const char suffix[] = "LCAppGrid";
+    return LCWHasClassSuffix(obj, suffix, sizeof(suffix) - 1);
 }
 
 static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
@@ -238,54 +252,30 @@ static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     if (cv.showsVerticalScrollIndicator) cv.showsVerticalScrollIndicator = NO;
 }
 
-// LCAppGridView.swift sets backgroundColor = .clear for context-menu previews but
-// leaves it unset for drag/drop preview parameters. UIKit then draws a dark default
-// preview background on drop. Force a clear background on LCAppGrid's preview
-// parameters only, without touching any other drag source.
-static IMP gOrigDragPreviewParams = NULL;
-static IMP gOrigDropPreviewParams = NULL;
-
-static UIDragPreviewParameters *LCWClearPreviewParams(UIDragPreviewParameters *p) {
-    if (!p) p = [[UIDragPreviewParameters alloc] init];
-    p.backgroundColor = UIColor.clearColor;
-    return p;
+// LCAppIconCell.swift:66 sets icon.backgroundColor = .secondarySystemBackground on
+// the UIImageView that fills icon.frame. In dark mode this tile is near-black and is
+// captured into drag/drop previews (previewPath == icon.frame), showing a black
+// square around the icon on drop. Clear that tile once per cell instance.
+static const char kLCWIconTileClearedKey;
+static BOOL LCWIsAppIconCell(id obj) {
+    static const char s1[] = "LCAppIconCell", s2[] = "LCAppIconCellC";
+    return LCWHasClassSuffix(obj, s1, sizeof(s1) - 1)
+        || LCWHasClassSuffix(obj, s2, sizeof(s2) - 1);
 }
 
-static UIDragPreviewParameters *LCWDragPreviewParams(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
-    UIDragPreviewParameters *p = gOrigDragPreviewParams
-        ? ((UIDragPreviewParameters *(*)(id, SEL, UICollectionView *, NSIndexPath *))gOrigDragPreviewParams)(self, _cmd, cv, ip)
-        : nil;
-    return LCWClearPreviewParams(p);
-}
-
-static UIDragPreviewParameters *LCWDropPreviewParams(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
-    UIDragPreviewParameters *p = gOrigDropPreviewParams
-        ? ((UIDragPreviewParameters *(*)(id, SEL, UICollectionView *, NSIndexPath *))gOrigDropPreviewParams)(self, _cmd, cv, ip)
-        : nil;
-    return LCWClearPreviewParams(p);
-}
-
-static void LCWInstallAppGridDragPreviewFix(UICollectionView *cv) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        id dragDel = cv.dragDelegate;
-        if (!LCWIsAppGridObject(dragDel)) return;
-        Class cls = object_getClass(dragDel);
-        SEL dragSel = @selector(collectionView:dragPreviewParametersForItemAt:);
-        Method m = class_getInstanceMethod(cls, dragSel);
-        if (m) {
-            gOrigDragPreviewParams = method_getImplementation(m);
-            method_setImplementation(m, (IMP)LCWDragPreviewParams);
+static void LCWClearAppIconTileBackground(UICollectionView *cv) {
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (!LCWIsAppIconCell(cell)) continue;
+        if (objc_getAssociatedObject(cell, &kLCWIconTileClearedKey)) continue;
+        // contentView.subviews order in LCAppIconCell.init is [icon, name, badges].
+        for (UIView *sub in cell.contentView.subviews) {
+            if ([sub isKindOfClass:UIImageView.class]) {
+                sub.backgroundColor = UIColor.clearColor;
+                break;
+            }
         }
-        SEL dropSel = @selector(collectionView:dropPreviewParametersForItemAt:);
-        Method dm = class_getInstanceMethod(cls, dropSel);
-        if (dm) {
-            gOrigDropPreviewParams = method_getImplementation(dm);
-            method_setImplementation(dm, (IMP)LCWDropPreviewParams);
-        } else {
-            class_addMethod(cls, dropSel, (IMP)LCWDropPreviewParams, "@@:@@");
-        }
-    });
+        objc_setAssociatedObject(cell, &kLCWIconTileClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 #pragma mark - Settings row injection into the host's SwiftUI Settings list
@@ -667,7 +657,7 @@ static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
     if (!self.window) return;
     if (LCWIsAppGridObject(self.dataSource) || LCWIsAppGridObject(self.delegate)) {
         LCWAttachWallpaperToCollection(self);
-        LCWInstallAppGridDragPreviewFix(self);
+        LCWClearAppIconTileBackground(self);
         return;
     }
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
