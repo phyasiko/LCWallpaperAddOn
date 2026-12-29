@@ -1,0 +1,1074 @@
+// LCWallpaperAddOn: standalone LiveContainer AddOn that paints a wallpaper behind
+// the Apps grid home screen. Loaded from Documents/Tweaks/UIAddOns/*.dylib by the
+// host's TweakLoader; it does not link against or depend on LCGridLayout-slim.
+//
+// The settings entry is injected as a native-looking row at the bottom of the
+// host Settings > Interface (外观) section. There is no second entry in AddOns.
+
+#import <UIKit/UIKit.h>
+#import <PhotosUI/PhotosUI.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+#import <math.h>
+#import <string.h>
+
+#pragma mark - Preferences
+
+static NSString *const LCWPrefEnabled = @"LCWallpaper.enabled";
+static NSString *const LCWPrefBlur    = @"LCWallpaper.blur";      // CGFloat 0..1
+static NSString *const LCWPrefDarken  = @"LCWallpaper.darken";    // CGFloat 0..1
+
+static NSInteger gLCWRevision = 1;
+
+static NSUserDefaults *LCWDefaults(void) {
+    return NSUserDefaults.standardUserDefaults;
+}
+
+static BOOL LCWEnabled(void) {
+    NSNumber *n = [LCWDefaults() objectForKey:LCWPrefEnabled];
+    return n == nil ? NO : n.boolValue;
+}
+
+static CGFloat LCWNumber(NSString *key, CGFloat fallback) {
+    id n = [LCWDefaults() objectForKey:key];
+    return [n isKindOfClass:NSNumber.class] ? (CGFloat)[n doubleValue] : fallback;
+}
+
+static NSString *LCWWallpaperDirectory(void) {
+    static NSString *dir = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *base = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+        dir = [base stringByAppendingPathComponent:@"LCWallpaper"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    });
+    return dir;
+}
+
+static NSString *LCWWallpaperFile(void) {
+    return [LCWWallpaperDirectory() stringByAppendingPathComponent:@"wallpaper.jpg"];
+}
+
+static BOOL LCWHasWallpaperFile(void) {
+    return [[NSFileManager defaultManager] fileExistsAtPath:LCWWallpaperFile()];
+}
+
+static void LCWNotifyChanged(void) {
+    gLCWRevision++;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter] postNotificationName:@"LCWallpaperDidChangeNotification" object:nil];
+        });
+        return;
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCWallpaperDidChangeNotification" object:nil];
+}
+
+static NSString *LCWWallpaperTitle(void) {
+    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"";
+    if ([lang hasPrefix:@"zh-Hant"]) return @"主畫面背景圖片";
+    if ([lang hasPrefix:@"zh"]) return @"主屏幕壁纸";
+    return @"Home Screen Wallpaper";
+}
+
+static NSString *LCWStatusText(void) {
+    if (!LCWEnabled()) return @"已关闭";
+    if (!LCWHasWallpaperFile()) return @"未设置";
+    return @"已开启";
+}
+
+#pragma mark - Wallpaper View
+
+@interface LCWallpaperView : UIView
+@property(nonatomic, strong) UIImageView *imageView;
+@property(nonatomic, strong) UIVisualEffectView *blurView;
+@property(nonatomic, strong) UIView *dimView;
+@property(nonatomic, assign) NSInteger appliedRevision;
+- (void)reload;
+@end
+
+@implementation LCWallpaperView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.clipsToBounds = YES;
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = NO;
+        self.accessibilityElementsHidden = YES;
+        self.appliedRevision = -1;
+
+        _imageView = [[UIImageView alloc] initWithFrame:self.bounds];
+        _imageView.contentMode = UIViewContentModeScaleAspectFill;
+        _imageView.clipsToBounds = YES;
+        _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_imageView];
+
+        _blurView = [[UIVisualEffectView alloc] initWithEffect:nil];
+        _blurView.frame = self.bounds;
+        _blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _blurView.userInteractionEnabled = NO;
+        [self addSubview:_blurView];
+
+        _dimView = [[UIView alloc] initWithFrame:self.bounds];
+        _dimView.backgroundColor = UIColor.blackColor;
+        _dimView.userInteractionEnabled = NO;
+        _dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_dimView];
+    }
+    return self;
+}
+
+- (void)reload {
+    if (self.appliedRevision == gLCWRevision) return;
+    self.appliedRevision = gLCWRevision;
+
+    UIImage *img = nil;
+    if (LCWEnabled() && LCWHasWallpaperFile()) {
+        img = [UIImage imageWithContentsOfFile:LCWWallpaperFile()];
+    }
+    self.imageView.image = img;
+
+    CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
+    UIVisualEffect *effect = nil;
+    if (blur > 0.70) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+    else if (blur > 0.40) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
+    else if (blur > 0.10) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+    self.blurView.effect = effect;
+    self.blurView.hidden = (effect == nil);
+
+    CGFloat darken = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefDarken, 0.0)));
+    self.dimView.alpha = darken;
+    self.dimView.hidden = (darken <= 0.001);
+
+    self.hidden = (img == nil);
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.imageView.frame = self.bounds;
+    self.blurView.frame = self.bounds;
+    self.dimView.frame = self.bounds;
+}
+
+@end
+
+#pragma mark - Home-screen attacher
+
+static const char kLCWWallpaperKey;
+static const char kLCWOrigBGKey;
+static const char kLCWClearedKey;
+
+static UICollectionView *LCWFindCollectionView(UIView *root) {
+    if ([root isKindOfClass:UICollectionView.class]) return (UICollectionView *)root;
+    for (UIView *v in root.subviews) {
+        UICollectionView *found = LCWFindCollectionView(v);
+        if (found) return found;
+    }
+    return nil;
+}
+
+@interface LCWallpaperAttacher : NSObject
++ (instancetype)shared;
+- (void)attachToController:(UIViewController *)controller;
+@end
+
+@implementation LCWallpaperAttacher
+
++ (instancetype)shared {
+    static LCWallpaperAttacher *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s = [LCWallpaperAttacher new];
+        [[NSNotificationCenter defaultCenter] addObserver:s
+                                                 selector:@selector(handleChange:)
+                                                     name:@"LCWallpaperDidChangeNotification"
+                                                   object:nil];
+    });
+    return s;
+}
+
+- (void)attachToController:(UIViewController *)controller {
+    if (!controller.isViewLoaded) return;
+    UIView *root = controller.view;
+    if (!root) return;
+
+    LCWallpaperView *wv = objc_getAssociatedObject(root, &kLCWWallpaperKey);
+    if (!wv) {
+        wv = [[LCWallpaperView alloc] initWithFrame:root.bounds];
+        wv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        objc_setAssociatedObject(root, &kLCWWallpaperKey, wv, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!CGRectEqualToRect(wv.frame, root.bounds)) wv.frame = root.bounds;
+    [wv reload];
+
+    // Native home-screen feel: the wallpaper is the bottom-most layer of the whole
+    // controller view and stays fixed while the grid scrolls. The collection view
+    // background is made transparent so the wallpaper shows through behind icons.
+    if (wv.superview != root) {
+        [root insertSubview:wv atIndex:0];
+    } else if (root.subviews.firstObject != wv) {
+        [root sendSubviewToBack:wv];
+    }
+    [self applyBackgroundForRoot:root active:!wv.hidden];
+}
+
+- (void)applyBackgroundForRoot:(UIView *)root active:(BOOL)active {
+    UICollectionView *cv = LCWFindCollectionView(root);
+    if (!cv) return;
+    BOOL cleared = [objc_getAssociatedObject(cv, &kLCWClearedKey) boolValue];
+    if (active) {
+        if (!cleared) {
+            id bg = cv.backgroundColor ?: (id)NSNull.null;
+            objc_setAssociatedObject(cv, &kLCWOrigBGKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(cv, &kLCWClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            cv.backgroundColor = UIColor.clearColor;
+        }
+    } else if (cleared) {
+        id orig = objc_getAssociatedObject(cv, &kLCWOrigBGKey);
+        cv.backgroundColor = (orig == NSNull.null || orig == nil) ? nil : orig;
+        objc_setAssociatedObject(cv, &kLCWClearedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+- (void)handleChange:(NSNotification *)note {
+    (void)note;
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self handleChange:nil]; });
+        return;
+    }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            [self refreshInView:window];
+        }
+    }
+}
+
+- (void)refreshInView:(UIView *)view {
+    LCWallpaperView *wv = objc_getAssociatedObject(view, &kLCWWallpaperKey);
+    if ([wv isKindOfClass:LCWallpaperView.class]) {
+        [wv reload];
+        [self applyBackgroundForRoot:view active:!wv.hidden];
+    }
+    for (UIView *sub in [view.subviews copy]) [self refreshInView:sub];
+}
+
+@end
+
+#pragma mark - Hooking LCAppListViewController
+
+static IMP gOrigAppListLayout = NULL;
+
+static void LCWAppListLayout(id self, SEL _cmd) {
+    if (gOrigAppListLayout) ((void (*)(id, SEL))gOrigAppListLayout)(self, _cmd);
+    if ([self isKindOfClass:UIViewController.class]) {
+        [[LCWallpaperAttacher shared] attachToController:(UIViewController *)self];
+    }
+}
+
+static Class LCWFindClassBySuffix(NSString *suffix) {
+    Class c = NSClassFromString([@"LiveContainerSwiftUI." stringByAppendingString:suffix]);
+    if (c) return c;
+    c = NSClassFromString([@"_TtC20LiveContainerSwiftUI23" stringByAppendingString:suffix]);
+    if (c) return c;
+
+    int count = objc_getClassList(NULL, 0);
+    if (count <= 0) return Nil;
+    Class *classes = (Class *)malloc(sizeof(Class) * (size_t)count);
+    if (!classes) return Nil;
+    count = objc_getClassList(classes, count);
+    Class result = Nil;
+    const char *suf = suffix.UTF8String;
+    size_t len = strlen(suf);
+    for (int i = 0; i < count; i++) {
+        const char *name = class_getName(classes[i]);
+        if (!name) continue;
+        size_t nlen = strlen(name);
+        if (nlen >= len && strcmp(name + nlen - len, suf) == 0) {
+            result = classes[i];
+            break;
+        }
+    }
+    free(classes);
+    return result;
+}
+
+static void LCWInstallAppListHook(void) {
+    static BOOL installed = NO;
+    if (installed) return;
+    Class cls = LCWFindClassBySuffix(@"LCAppListViewController");
+    if (!cls) return;
+    installed = YES;
+
+    SEL sel = NSSelectorFromString(@"viewDidLayoutSubviews");
+    Method m = class_getInstanceMethod(cls, sel);
+    BOOL own = NO;
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(cls, &count);
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(methods[i]) == sel) { own = YES; break; }
+    }
+    free(methods);
+
+    if (own && m) {
+        gOrigAppListLayout = method_getImplementation(m);
+        method_setImplementation(m, (IMP)LCWAppListLayout);
+    } else if (m) {
+        gOrigAppListLayout = class_getMethodImplementation(UIViewController.class, sel);
+        class_addMethod(cls, sel, (IMP)LCWAppListLayout, method_getTypeEncoding(m));
+    } else {
+        gOrigAppListLayout = class_getMethodImplementation(UIViewController.class, sel);
+        class_addMethod(cls, sel, (IMP)LCWAppListLayout, "v@:");
+    }
+}
+
+#pragma mark - Settings row injection into the host's SwiftUI Settings list
+
+static const char kLCWInjectorKey;
+static const char kLCWRegisteredKey;
+
+static NSSet<NSString *> *LCWInterfaceTitles(void) {
+    static NSSet<NSString *> *titles;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        titles = [NSSet setWithArray:@[
+            @"外观", @"外觀", @"Interface", @"interface", @"Interfaz", @"interfaccia",
+            @"Schnittstelle", @"インターフェース", @"인터페이스", @"interfejs",
+            @"интерфейс", @"gränssnitt", @"arayüz", @"giao diện", @"الواجهة"
+        ]];
+    });
+    return titles;
+}
+
+static BOOL LCWViewContainsTitle(UIView *view) {
+    if ([view isKindOfClass:UILabel.class]) {
+        NSString *text = ((UILabel *)view).text;
+        if (text.length && [LCWInterfaceTitles() containsObject:text]) return YES;
+    }
+    if ([view isKindOfClass:UIButton.class]) {
+        NSString *text = [((UIButton *)view) titleForState:UIControlStateNormal];
+        if (text.length && [LCWInterfaceTitles() containsObject:text]) return YES;
+    }
+    for (UIView *sub in view.subviews) {
+        if (LCWViewContainsTitle(sub)) return YES;
+    }
+    return NO;
+}
+
+static BOOL LCWViewContainsStepper(UIView *view) {
+    if ([view isKindOfClass:UIStepper.class]) return YES;
+    for (UIView *sub in view.subviews) {
+        if (LCWViewContainsStepper(sub)) return YES;
+    }
+    return NO;
+}
+
+static BOOL LCWViewContainsFragment(UIView *view, NSString *fragment) {
+    if ([view isKindOfClass:UILabel.class]) {
+        NSString *text = ((UILabel *)view).text;
+        if (text.length && [text containsString:fragment]) return YES;
+    }
+    for (UIView *sub in view.subviews) {
+        if (LCWViewContainsFragment(sub, fragment)) return YES;
+    }
+    return NO;
+}
+
+static UIViewController *LCWNearestViewController(UIView *view) {
+    UIResponder *responder = view;
+    while (responder) {
+        if ([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder;
+        responder = responder.nextResponder;
+    }
+    return nil;
+}
+
+static Class LCWBaseClass(id obj) {
+    if (!obj) return Nil;
+    Class cls = object_getClass(obj);
+    if (!cls) return Nil;
+    const char *name = class_getName(cls);
+    if (name && strncmp(name, "LCWSub_", 7) == 0) return class_getSuperclass(cls);
+    return cls;
+}
+
+static IMP LCWBaseIMP(id obj, SEL sel) {
+    Class base = LCWBaseClass(obj);
+    if (!base || !class_respondsToSelector(base, sel)) return NULL;
+    return class_getMethodImplementation(base, sel);
+}
+
+static void LCWOpenWallpaperSettings(UIViewController *host);
+
+@interface LCWListInjector : NSObject
+@property (nonatomic, weak) UICollectionView *collectionView;
+@property (nonatomic, weak) UITableView *tableView;
+@property (nonatomic, assign) NSInteger targetSection;
+@property (nonatomic, assign) CFTimeInterval lastScan;
+@property (nonatomic, assign) BOOL reloadScheduled;
+- (NSInteger)originalItemCountForCollectionView:(UICollectionView *)cv;
+- (UICollectionViewCell *)wallpaperCellForCollectionView:(UICollectionView *)cv indexPath:(NSIndexPath *)ip;
+- (UITableViewCell *)wallpaperCellForTableView:(UITableView *)tv indexPath:(NSIndexPath *)ip;
+- (void)ensureSwizzled;
+- (void)scheduleReload;
+- (void)scanIfNeeded;
+@end
+
+static void LCWSwizzleListObject(id obj);
+
+@implementation LCWListInjector
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(configChanged)
+                                                     name:@"LCWallpaperDidChangeNotification"
+                                                   object:nil];
+    }
+    return self;
+}
+
+- (void)configChanged {
+    if (self.targetSection >= 0) [self scheduleReload];
+}
+
+- (NSInteger)originalItemCountForCollectionView:(UICollectionView *)cv {
+    id ds = cv.dataSource;
+    Class base = LCWBaseClass(ds);
+    SEL sel = @selector(collectionView:numberOfItemsInSection:);
+    if (!base || !class_respondsToSelector(base, sel)) return 0;
+    IMP imp = class_getMethodImplementation(base, sel);
+    if (!imp) return 0;
+    return ((NSInteger (*)(id, SEL, UICollectionView *, NSInteger))imp)(ds, sel, cv, self.targetSection);
+}
+
+- (UICollectionViewCell *)wallpaperCellForCollectionView:(UICollectionView *)cv indexPath:(NSIndexPath *)ip {
+    static NSString *const rid = @"LCWallpaperRowCell";
+    if (!objc_getAssociatedObject(cv, &kLCWRegisteredKey)) {
+        [cv registerClass:UICollectionViewListCell.class forCellWithReuseIdentifier:rid];
+        objc_setAssociatedObject(cv, &kLCWRegisteredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UICollectionViewListCell *cell = (UICollectionViewListCell *)[cv dequeueReusableCellWithReuseIdentifier:rid forIndexPath:ip];
+    UIListContentConfiguration *cfg = [UIListContentConfiguration valueCellConfiguration];
+    cfg.text = LCWWallpaperTitle();
+    cfg.secondaryText = LCWStatusText();
+    cell.contentConfiguration = cfg;
+    cell.accessories = @[ [UICellAccessoryDisclosureIndicator new] ];
+    return cell;
+}
+
+- (UITableViewCell *)wallpaperCellForTableView:(UITableView *)tv indexPath:(NSIndexPath *)ip {
+    (void)tv; (void)ip;
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
+    cfg.text = LCWWallpaperTitle();
+    cfg.secondaryText = LCWStatusText();
+    cell.contentConfiguration = cfg;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+
+- (void)ensureSwizzled {
+    if (self.collectionView) {
+        LCWSwizzleListObject(self.collectionView.dataSource);
+        LCWSwizzleListObject(self.collectionView.delegate);
+    } else if (self.tableView) {
+        LCWSwizzleListObject(self.tableView.dataSource);
+        LCWSwizzleListObject(self.tableView.delegate);
+    }
+}
+
+- (void)scheduleReload {
+    if (self.reloadScheduled) return;
+    self.reloadScheduled = YES;
+    __weak LCWListInjector *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LCWListInjector *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf.reloadScheduled = NO;
+        if (strongSelf.collectionView.window) [strongSelf.collectionView reloadData];
+        else if (strongSelf.tableView.window) [strongSelf.tableView reloadData];
+    });
+}
+
+- (void)openSettingsFromView:(UIView *)source {
+    UIViewController *host = LCWNearestViewController(source);
+    if (host) LCWOpenWallpaperSettings(host);
+}
+
+- (BOOL)isAppGridCollectionView:(UICollectionView *)cv {
+    const char *name = class_getName(object_getClass(cv.delegate));
+    return name && strstr(name, "LCAppGrid") != NULL;
+}
+
+- (NSInteger)findInterfaceSectionInCollectionView:(UICollectionView *)cv {
+    if ([self isAppGridCollectionView:cv]) return -1;
+    for (NSIndexPath *ip in [cv indexPathsForVisibleSupplementaryElementsOfKind:UICollectionElementKindSectionHeader]) {
+        UIView *v = [cv supplementaryViewForElementKind:UICollectionElementKindSectionHeader atIndexPath:ip];
+        if (v && LCWViewContainsTitle(v)) return ip.section;
+    }
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (LCWViewContainsStepper(cell)
+            || LCWViewContainsFragment(cell, @"每行图标数")
+            || LCWViewContainsFragment(cell, @"Icons Per Row")) {
+            NSIndexPath *ip = [cv indexPathForCell:cell];
+            if (ip) return ip.section;
+        }
+    }
+    return -1;
+}
+
+- (NSInteger)findInterfaceSectionInTableView:(UITableView *)tv {
+    NSInteger sections = tv.numberOfSections;
+    for (NSInteger s = 0; s < sections; s++) {
+        UIView *h = [tv headerViewForSection:s];
+        if (h && LCWViewContainsTitle(h)) return s;
+    }
+    for (UITableViewCell *cell in tv.visibleCells) {
+        if (LCWViewContainsStepper(cell)
+            || LCWViewContainsFragment(cell, @"每行图标数")
+            || LCWViewContainsFragment(cell, @"Icons Per Row")) {
+            NSIndexPath *ip = [tv indexPathForCell:cell];
+            if (ip) return ip.section;
+        }
+    }
+    return -1;
+}
+
+- (void)scanIfNeeded {
+    CFTimeInterval now = CFAbsoluteTimeGetCurrent();
+    if (now - self.lastScan < 0.15) return;
+    self.lastScan = now;
+
+    NSInteger found = -1;
+    if (self.collectionView) found = [self findInterfaceSectionInCollectionView:self.collectionView];
+    else if (self.tableView) found = [self findInterfaceSectionInTableView:self.tableView];
+
+    if (found < 0) return;
+    if (found != self.targetSection) {
+        self.targetSection = found;
+        [self ensureSwizzled];
+        [self scheduleReload];
+    } else {
+        [self ensureSwizzled];
+    }
+}
+
+@end
+
+#pragma mark - Dynamic data source / delegate overrides
+
+static NSInteger LCWCVNumberOfItems(id self, SEL _cmd, UICollectionView *cv, NSInteger section);
+static id LCWCVLogCellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip);
+static void LCWCVLogDidSelectItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip);
+static BOOL LCWCVShouldSelectItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip);
+static BOOL LCWCVShouldHighlightItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip);
+static CGSize LCWCVSizeForItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *layout, NSIndexPath *ip);
+static NSInteger LCWTVNumberOfRows(id self, SEL _cmd, UITableView *tv, NSInteger section);
+static id LCWTVLogCellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip);
+static void LCWTVLogDidSelectRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip);
+static CGFloat LCWTVHeightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip);
+
+static Class LCWDynamicSubclass(Class base) {
+    if (!base) return Nil;
+    NSString *name = [NSString stringWithFormat:@"LCWSub_%s", class_getName(base)];
+    Class dyn = NSClassFromString(name);
+    if (dyn) return dyn;
+    dyn = objc_allocateClassPair(base, name.UTF8String, 0);
+    if (!dyn) return Nil;
+
+    SEL s;
+    s = @selector(collectionView:numberOfItemsInSection:);
+    class_addMethod(dyn, s, (IMP)LCWCVNumberOfItems, "q@:@q");
+    s = @selector(collectionView:cellForItemAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWCVLogCellForItem, "@@:@@");
+    s = @selector(collectionView:didSelectItemAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWCVLogDidSelectItem, "v@:@@");
+    s = @selector(collectionView:shouldSelectItemAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWCVShouldSelectItem, "B@:@@");
+    s = @selector(collectionView:shouldHighlightItemAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWCVShouldHighlightItem, "B@:@@");
+    s = @selector(collectionView:layout:sizeForItemAtIndexPath:);
+    if (class_respondsToSelector(base, s)) {
+        class_addMethod(dyn, s, (IMP)LCWCVSizeForItem, "{CGSize=dd}@:@@@");
+    }
+
+    s = @selector(tableView:numberOfRowsInSection:);
+    class_addMethod(dyn, s, (IMP)LCWTVNumberOfRows, "q@:@q");
+    s = @selector(tableView:cellForRowAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWTVLogCellForRow, "@@:@@");
+    s = @selector(tableView:didSelectRowAtIndexPath:);
+    class_addMethod(dyn, s, (IMP)LCWTVLogDidSelectRow, "v@:@@");
+    s = @selector(tableView:heightForRowAtIndexPath:);
+    if (class_respondsToSelector(base, s)) {
+        class_addMethod(dyn, s, (IMP)LCWTVHeightForRow, "d@:@@");
+    }
+    objc_registerClassPair(dyn);
+    return dyn;
+}
+
+static void LCWSwizzleListObject(id obj) {
+    if (!obj) return;
+    Class cls = object_getClass(obj);
+    if (!cls) return;
+    const char *name = class_getName(cls);
+    if (!name || strncmp(name, "LCWSub_", 7) == 0) return;
+    Class dyn = LCWDynamicSubclass(cls);
+    if (!dyn) return;
+    object_setClass(obj, dyn);
+}
+
+#pragma mark UICollectionView overrides
+
+static NSInteger LCWCVNumberOfItems(id self, SEL _cmd, UICollectionView *cv, NSInteger section) {
+    IMP imp = LCWBaseIMP(self, _cmd);
+    NSInteger count = imp ? ((NSInteger (*)(id, SEL, UICollectionView *, NSInteger))imp)(self, _cmd, cv, section) : 0;
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && inj.targetSection == section) return count + 1;
+    return count;
+}
+
+static id LCWCVLogCellForItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) {
+        return [inj wallpaperCellForCollectionView:cv indexPath:ip];
+    }
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return [[UICollectionViewCell alloc] initWithFrame:CGRectZero];
+    return ((id (*)(id, SEL, UICollectionView *, NSIndexPath *))imp)(self, _cmd, cv, ip);
+}
+
+static void LCWCVLogDidSelectItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) {
+        [cv deselectItemAtIndexPath:ip animated:YES];
+        [inj openSettingsFromView:cv];
+        return;
+    }
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (imp) ((void (*)(id, SEL, UICollectionView *, NSIndexPath *))imp)(self, _cmd, cv, ip);
+}
+
+static BOOL LCWCVShouldSelectItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) return YES;
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return YES;
+    return ((BOOL (*)(id, SEL, UICollectionView *, NSIndexPath *))imp)(self, _cmd, cv, ip);
+}
+
+static BOOL LCWCVShouldHighlightItem(id self, SEL _cmd, UICollectionView *cv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) return YES;
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return YES;
+    return ((BOOL (*)(id, SEL, UICollectionView *, NSIndexPath *))imp)(self, _cmd, cv, ip);
+}
+
+static CGSize LCWCVSizeForItem(id self, SEL _cmd, UICollectionView *cv, UICollectionViewLayout *layout, NSIndexPath *ip) {
+    (void)layout;
+    LCWListInjector *inj = objc_getAssociatedObject(cv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.item == [inj originalItemCountForCollectionView:cv]) {
+        return CGSizeMake(CGRectGetWidth(cv.bounds), 47.0);
+    }
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return CGSizeMake(44.0, 44.0);
+    return ((CGSize (*)(id, SEL, UICollectionView *, UICollectionViewLayout *, NSIndexPath *))imp)(self, _cmd, cv, layout, ip);
+}
+
+#pragma mark UITableView overrides
+
+static NSInteger LCWTVOriginalRowCount(LCWListInjector *inj, UITableView *tv) {
+    id ds = tv.dataSource;
+    Class base = LCWBaseClass(ds);
+    SEL sel = @selector(tableView:numberOfRowsInSection:);
+    if (!base || !class_respondsToSelector(base, sel)) return 0;
+    IMP imp = class_getMethodImplementation(base, sel);
+    if (!imp) return 0;
+    return ((NSInteger (*)(id, SEL, UITableView *, NSInteger))imp)(ds, sel, tv, inj.targetSection);
+}
+
+static NSInteger LCWTVNumberOfRows(id self, SEL _cmd, UITableView *tv, NSInteger section) {
+    IMP imp = LCWBaseIMP(self, _cmd);
+    NSInteger count = imp ? ((NSInteger (*)(id, SEL, UITableView *, NSInteger))imp)(self, _cmd, tv, section) : 0;
+    LCWListInjector *inj = objc_getAssociatedObject(tv, &kLCWInjectorKey);
+    if (inj && inj.targetSection == section) return count + 1;
+    return count;
+}
+
+static id LCWTVLogCellForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(tv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.row == LCWTVOriginalRowCount(inj, tv)) {
+        return [inj wallpaperCellForTableView:tv indexPath:ip];
+    }
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    return ((id (*)(id, SEL, UITableView *, NSIndexPath *))imp)(self, _cmd, tv, ip);
+}
+
+static void LCWTVLogDidSelectRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(tv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.row == LCWTVOriginalRowCount(inj, tv)) {
+        [tv deselectRowAtIndexPath:ip animated:YES];
+        [inj openSettingsFromView:tv];
+        return;
+    }
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (imp) ((void (*)(id, SEL, UITableView *, NSIndexPath *))imp)(self, _cmd, tv, ip);
+}
+
+static CGFloat LCWTVHeightForRow(id self, SEL _cmd, UITableView *tv, NSIndexPath *ip) {
+    LCWListInjector *inj = objc_getAssociatedObject(tv, &kLCWInjectorKey);
+    if (inj && ip.section == inj.targetSection && ip.row == LCWTVOriginalRowCount(inj, tv)) return 47.0;
+    IMP imp = LCWBaseIMP(self, _cmd);
+    if (!imp) return 44.0;
+    return ((CGFloat (*)(id, SEL, UITableView *, NSIndexPath *))imp)(self, _cmd, tv, ip);
+}
+
+#pragma mark - Layout hooks that drive detection
+
+static IMP gOrigCVLayout = NULL;
+static IMP gOrigTVLayout = NULL;
+
+static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
+    if (gOrigCVLayout) ((void (*)(id, SEL))gOrigCVLayout)(self, _cmd);
+    if (!self.window) return;
+    LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
+    if (!inj) {
+        inj = [LCWListInjector new];
+        inj.collectionView = self;
+        inj.targetSection = -1;
+        objc_setAssociatedObject(self, &kLCWInjectorKey, inj, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [inj scanIfNeeded];
+}
+
+static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
+    if (gOrigTVLayout) ((void (*)(id, SEL))gOrigTVLayout)(self, _cmd);
+    if (!self.window) return;
+    LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
+    if (!inj) {
+        inj = [LCWListInjector new];
+        inj.tableView = self;
+        inj.targetSection = -1;
+        objc_setAssociatedObject(self, &kLCWInjectorKey, inj, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [inj scanIfNeeded];
+}
+
+#pragma mark - Wallpaper settings page
+
+@interface LCWPreviewCell : UITableViewCell
+@property(nonatomic, strong) UIImageView *wallpaperView;
+@end
+
+@implementation LCWPreviewCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _wallpaperView = [UIImageView new];
+        _wallpaperView.translatesAutoresizingMaskIntoConstraints = NO;
+        _wallpaperView.contentMode = UIViewContentModeScaleAspectFill;
+        _wallpaperView.clipsToBounds = YES;
+        _wallpaperView.layer.cornerRadius = 14.0;
+        _wallpaperView.layer.cornerCurve = kCACornerCurveContinuous;
+        _wallpaperView.backgroundColor = UIColor.secondarySystemFillColor;
+        [self.contentView addSubview:_wallpaperView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_wallpaperView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
+            [_wallpaperView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
+            [_wallpaperView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8.0],
+            [_wallpaperView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8.0],
+            [_wallpaperView.heightAnchor constraintEqualToConstant:200.0],
+        ]];
+    }
+    return self;
+}
+
+@end
+
+@interface LCWSliderCell : UITableViewCell
+@property(nonatomic, strong) UILabel *titleLabel;
+@property(nonatomic, strong) UISlider *slider;
+@property(nonatomic, strong) UILabel *valueLabel;
+@end
+
+@implementation LCWSliderCell
+
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _titleLabel = [UILabel new];
+        _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        _slider = [UISlider new];
+        _valueLabel = [UILabel new];
+        _valueLabel.font = [UIFont monospacedDigitSystemFontOfSize:14.0 weight:UIFontWeightRegular];
+        _valueLabel.textColor = UIColor.secondaryLabelColor;
+        _valueLabel.textAlignment = NSTextAlignmentRight;
+
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _slider, _valueLabel]];
+        stack.axis = UILayoutConstraintAxisHorizontal;
+        stack.alignment = UIStackViewAlignmentCenter;
+        stack.spacing = 12.0;
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:stack];
+        [_titleLabel.widthAnchor constraintEqualToConstant:44.0].active = YES;
+        [_valueLabel.widthAnchor constraintEqualToConstant:44.0].active = YES;
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
+            [stack.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
+            [stack.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10.0],
+            [stack.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-10.0],
+        ]];
+    }
+    return self;
+}
+
+@end
+
+@interface LCWallpaperSettingsController : UITableViewController <PHPickerViewControllerDelegate>
+@property(nonatomic, strong) LCWPreviewCell *previewCell;
+@property(nonatomic, strong) LCWSliderCell *blurCell;
+@property(nonatomic, strong) LCWSliderCell *darkenCell;
+@property(nonatomic, strong) UISwitch *enableSwitch;
+@property(nonatomic, assign) BOOL hasImage;
+@end
+
+@implementation LCWallpaperSettingsController
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"壁纸";
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.hasImage = LCWHasWallpaperFile();
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 60.0;
+
+    self.previewCell = [[LCWPreviewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+
+    self.blurCell = [[LCWSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    self.blurCell.titleLabel.text = @"模糊";
+    self.blurCell.slider.minimumValue = 0.0f;
+    self.blurCell.slider.maximumValue = 1.0f;
+    self.blurCell.slider.value = (float)LCWNumber(LCWPrefBlur, 0.0);
+    self.blurCell.slider.continuous = YES;
+    [self.blurCell.slider addTarget:self action:@selector(blurChanged:) forControlEvents:UIControlEventValueChanged];
+    self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(self.blurCell.slider.value * 100.0f)];
+
+    self.darkenCell = [[LCWSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    self.darkenCell.titleLabel.text = @"变暗";
+    self.darkenCell.slider.minimumValue = 0.0f;
+    self.darkenCell.slider.maximumValue = 1.0f;
+    self.darkenCell.slider.value = (float)LCWNumber(LCWPrefDarken, 0.0);
+    self.darkenCell.slider.continuous = YES;
+    [self.darkenCell.slider addTarget:self action:@selector(darkenChanged:) forControlEvents:UIControlEventValueChanged];
+    self.darkenCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(self.darkenCell.slider.value * 100.0f)];
+
+    [self refreshPreview];
+}
+
+- (void)refreshPreview {
+    self.previewCell.wallpaperView.image = self.hasImage ? [UIImage imageWithContentsOfFile:LCWWallpaperFile()] : nil;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    (void)tableView;
+    return 3;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    (void)tableView;
+    if (section == 0) return 1;
+    if (section == 1) return self.hasImage ? 3 : 2;
+    return 2;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    (void)tableView;
+    if (section == 1) return LCWWallpaperTitle();
+    if (section == 2) return @"效果";
+    return nil;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    (void)tableView;
+    if (section == 1) return @"壁纸固定在主屏幕图标下方，不随网格滚动。";
+    if (section == 2) return @"模糊和变暗可提升图标与文字在壁纸上的可读性。";
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    (void)tableView;
+    if (indexPath.section == 0) {
+        return self.previewCell;
+    }
+    if (indexPath.section == 2) {
+        return indexPath.row == 0 ? self.blurCell : self.darkenCell;
+    }
+
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    if (indexPath.row == 0) {
+        UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
+        cfg.text = @"启用主屏幕壁纸";
+        cell.contentConfiguration = cfg;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        UISwitch *toggle = [UISwitch new];
+        toggle.on = LCWEnabled();
+        [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        self.enableSwitch = toggle;
+    } else if (indexPath.row == 1) {
+        UIListContentConfiguration *cfg = [UIListContentConfiguration valueCellConfiguration];
+        cfg.text = self.hasImage ? @"更换壁纸…" : @"选择壁纸…";
+        cell.contentConfiguration = cfg;
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else {
+        UIListContentConfiguration *cfg = [UIListContentConfiguration cellConfiguration];
+        cfg.text = @"移除壁纸";
+        cfg.textProperties.color = UIColor.systemRedColor;
+        cfg.textProperties.alignment = UIListContentConfigurationTextAlignmentCenter;
+        cell.contentConfiguration = cfg;
+    }
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section != 1) return;
+    if (indexPath.row == 1) {
+        [self presentPicker];
+    } else if (indexPath.row == 2) {
+        [self removeWallpaper];
+    }
+}
+
+- (void)lcwDone:(id)sender {
+    (void)sender;
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)toggleChanged:(UISwitch *)toggle {
+    [LCWDefaults() setBool:toggle.on forKey:LCWPrefEnabled];
+    [LCWDefaults() synchronize];
+    LCWNotifyChanged();
+    [self.tableView reloadData];
+}
+
+- (void)blurChanged:(UISlider *)slider {
+    [LCWDefaults() setDouble:slider.value forKey:LCWPrefBlur];
+    [LCWDefaults() synchronize];
+    self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
+    LCWNotifyChanged();
+}
+
+- (void)darkenChanged:(UISlider *)slider {
+    [LCWDefaults() setDouble:slider.value forKey:LCWPrefDarken];
+    [LCWDefaults() synchronize];
+    self.darkenCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
+    LCWNotifyChanged();
+}
+
+- (void)presentPicker {
+    PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
+    cfg.filter = [PHPickerFilter imagesFilter];
+    cfg.selectionLimit = 1;
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:cfg];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    PHPickerResult *result = results.firstObject;
+    if (!result) return;
+    NSItemProvider *provider = result.itemProvider;
+    if (![provider canLoadObjectOfClass:UIImage.class]) return;
+    __weak LCWallpaperSettingsController *weakSelf = self;
+    [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
+        (void)error;
+        UIImage *img = [object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
+        if (!img) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCWallpaperSettingsController *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if ([strongSelf saveWallpaper:img]) {
+                strongSelf.hasImage = YES;
+                strongSelf.enableSwitch.on = YES;
+                [strongSelf refreshPreview];
+                [strongSelf.tableView reloadData];
+            }
+        });
+    }];
+}
+
+- (BOOL)saveWallpaper:(UIImage *)image {
+    NSData *data = UIImageJPEGRepresentation(image, 0.92);
+    if (!data) return NO;
+    if (![data writeToFile:LCWWallpaperFile() atomically:YES]) return NO;
+    [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
+    [LCWDefaults() synchronize];
+    LCWNotifyChanged();
+    return YES;
+}
+
+- (void)removeWallpaper {
+    [[NSFileManager defaultManager] removeItemAtPath:LCWWallpaperFile() error:nil];
+    [LCWDefaults() setBool:NO forKey:LCWPrefEnabled];
+    [LCWDefaults() synchronize];
+    self.hasImage = NO;
+    self.enableSwitch.on = NO;
+    [self refreshPreview];
+    [self.tableView reloadData];
+    LCWNotifyChanged();
+}
+
+@end
+
+static void LCWOpenWallpaperSettings(UIViewController *host) {
+    if (!host) return;
+    LCWallpaperSettingsController *vc = [LCWallpaperSettingsController new];
+    UINavigationController *nav = host.navigationController;
+    if (nav) {
+        [nav pushViewController:vc animated:YES];
+        return;
+    }
+    UINavigationController *wrap = [[UINavigationController alloc] initWithRootViewController:vc];
+    vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                                                         target:vc
+                                                                                         action:@selector(lcwDone:)];
+    [host presentViewController:wrap animated:YES completion:nil];
+}
+
+#pragma mark - Install
+
+__attribute__((constructor))
+static void LCWallpaperAddOnInstall(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method cvLayout = class_getInstanceMethod(UICollectionView.class, @selector(layoutSubviews));
+        if (cvLayout) {
+            gOrigCVLayout = method_getImplementation(cvLayout);
+            method_setImplementation(cvLayout, (IMP)LCWCVLayoutSubviews);
+        }
+        Method tvLayout = class_getInstanceMethod(UITableView.class, @selector(layoutSubviews));
+        if (tvLayout) {
+            gOrigTVLayout = method_getImplementation(tvLayout);
+            method_setImplementation(tvLayout, (IMP)LCWTVLayoutSubviews);
+        }
+        LCWInstallAppListHook();
+
+        // The SwiftUI framework class may not be loaded at constructor time.
+        if (NSClassFromString(@"LiveContainerSwiftUI.LCAppListViewController") == nil) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                LCWInstallAppListHook();
+            });
+        }
+    });
+}
