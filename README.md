@@ -4,7 +4,7 @@
 
 ## 功能
 
-- 壁纸直接作为 `LCAppGrid.collection.backgroundView` 安装，与原生实现同一层级：铺满主屏、固定在图标下方、不随网格滚动
+- 通过 `UICollectionView.setDataSource:` 与 `layoutSubviews` 识别 `LCAppGrid` 的 `collection`，将 `LCWallpaperView` 安装为 `backgroundView`：铺满主屏、固定在图标下方、不随网格滚动，不影响其它 CollectionView
 - 模糊 / 变暗可调，实时预览，保证图标与文字可读性
 - 使用系统 `PHPicker` 选图，无需相册权限；图片与偏好保存在 App Support / UserDefaults
 - **唯一设置入口**：注入到原生「设置 → 外观」区块（每行图标数附近），不向 `LCUITweakHelper` 注册第二个入口，不在「插件管理」重复出现

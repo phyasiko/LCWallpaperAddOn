@@ -3,9 +3,8 @@
 //  Standalone home-screen wallpaper module for LiveContainer nightly.
 //  Install at: Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib, then restart LiveContainer.
 //
-//  * Wallpaper is installed as LCAppGrid.collection.backgroundView -- the exact native
-//    slot used by LiveContainer's own LCWallpaperView -- so it fills the grid and stays
-//    fixed behind the icons while they scroll. No dependency on LCGridLayout-slim.
+//  * Wallpaper is installed as LCAppGrid.collection.backgroundView, so it fills the grid
+//    and stays fixed behind the icons while they scroll. No dependency on LCGridLayout-slim.
 //  * One settings entry is inserted into the native SwiftUI Settings > Interface section
 //    by subclassing the backing UICollectionViewDataSource / Delegate. No entry is
 //    registered with LCUITweakHelper (i.e. no second entry in Add-Ons).
@@ -179,13 +178,13 @@ static const char kLCWWallpaperKey;
 
 #pragma mark - Attach wallpaper to LCAppGrid's collection view
 
-static BOOL LCWNameContains(const char *name, const char *needle) {
-    return name && needle && strstr(name, needle) != NULL;
-}
-
 static BOOL LCWIsAppGridObject(id obj) {
     if (!obj) return NO;
-    return LCWNameContains(class_getName(object_getClass(obj)), "LCAppGrid");
+    const char *name = class_getName(object_getClass(obj));
+    if (!name) return NO;
+    const char *suffix = "LCAppGrid";
+    size_t len = strlen(name), slen = strlen(suffix);
+    return len >= slen && strcmp(name + len - slen, suffix) == 0;
 }
 
 static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
@@ -203,179 +202,17 @@ static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     cv.backgroundColor = wv.hidden ? UIColor.systemBackgroundColor : UIColor.clearColor;
 }
 
-static UICollectionView *LCWFindCollectionView(UIView *root) {
-    if ([root isKindOfClass:UICollectionView.class]) return (UICollectionView *)root;
-    for (UIView *v in root.subviews) {
-        UICollectionView *found = LCWFindCollectionView(v);
-        if (found) return found;
-    }
-    return nil;
-}
-
-@interface LCWallpaperAttacher : NSObject
-+ (instancetype)shared;
-- (void)attachToController:(UIViewController *)controller;
-@end
-
-@implementation LCWallpaperAttacher
-
-+ (instancetype)shared {
-    static LCWallpaperAttacher *s;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        s = [LCWallpaperAttacher new];
-        [NSNotificationCenter.defaultCenter addObserver:s
-                                               selector:@selector(handleChange:)
-                                                   name:LCWChangeNote
-                                                 object:nil];
-    });
-    return s;
-}
-
-- (void)attachToController:(UIViewController *)controller {
-    if (!controller.isViewLoaded || !controller.view) return;
-    UICollectionView *cv = LCWFindCollectionView(controller.view);
-    if (cv) LCWAttachWallpaperToCollection(cv);
-}
-
-- (void)handleChange:(NSNotification *)note {
-    (void)note;
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self handleChange:nil]; });
-        return;
-    }
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            [self refreshInView:window];
-        }
-    }
-}
-
-- (void)refreshInView:(UIView *)view {
-    LCWallpaperView *wv = objc_getAssociatedObject(view, &kLCWWallpaperKey);
-    if ([wv isKindOfClass:LCWallpaperView.class]) [wv reload];
-    for (UIView *sub in [view.subviews copy]) [self refreshInView:sub];
-}
-
-@end
-
-#pragma mark - Hooking LCAppListViewController (fallback attach path)
-
-static IMP gOrigAppListLayout = NULL;
-
-static void LCWAppListLayout(id self, SEL _cmd) {
-    if (gOrigAppListLayout) ((void (*)(id, SEL))gOrigAppListLayout)(self, _cmd);
-    if ([self isKindOfClass:UIViewController.class]) {
-        [[LCWallpaperAttacher shared] attachToController:(UIViewController *)self];
-    }
-}
-
-static Class LCWFindClassBySuffix(NSString *suffix) {
-    Class c = NSClassFromString([@"LiveContainerSwiftUI." stringByAppendingString:suffix]);
-    if (c) return c;
-    c = NSClassFromString([@"_TtC20LiveContainerSwiftUI23" stringByAppendingString:suffix]);
-    if (c) return c;
-
-    int count = objc_getClassList(NULL, 0);
-    if (count <= 0) return Nil;
-    Class *classes = (Class *)malloc(sizeof(Class) * (size_t)count);
-    if (!classes) return Nil;
-    count = objc_getClassList(classes, count);
-    Class result = Nil;
-    const char *suf = suffix.UTF8String;
-    size_t len = strlen(suf);
-    for (int i = 0; i < count; i++) {
-        const char *name = class_getName(classes[i]);
-        if (!name) continue;
-        size_t nlen = strlen(name);
-        if (nlen >= len && strcmp(name + nlen - len, suf) == 0) {
-            result = classes[i];
-            break;
-        }
-    }
-    free(classes);
-    return result;
-}
-
-static void LCWInstallAppListHook(void) {
-    static BOOL installed = NO;
-    if (installed) return;
-    Class cls = LCWFindClassBySuffix(@"LCAppListViewController");
-    if (!cls) return;
-    installed = YES;
-    NSLog(@"[LCWallpaper] found %s", class_getName(cls));
-
-    SEL sel = NSSelectorFromString(@"viewDidLayoutSubviews");
-    Method m = class_getInstanceMethod(cls, sel);
-    BOOL own = NO;
-    unsigned int count = 0;
-    Method *methods = class_copyMethodList(cls, &count);
-    for (unsigned int i = 0; i < count; i++) {
-        if (method_getName(methods[i]) == sel) { own = YES; break; }
-    }
-    free(methods);
-
-    if (own && m) {
-        gOrigAppListLayout = method_getImplementation(m);
-        method_setImplementation(m, (IMP)LCWAppListLayout);
-    } else if (m) {
-        gOrigAppListLayout = class_getMethodImplementation(UIViewController.class, sel);
-        class_addMethod(cls, sel, (IMP)LCWAppListLayout, method_getTypeEncoding(m));
-    } else {
-        gOrigAppListLayout = class_getMethodImplementation(UIViewController.class, sel);
-        class_addMethod(cls, sel, (IMP)LCWAppListLayout, "v@:");
-    }
-}
-
 #pragma mark - Settings row injection into the host's SwiftUI Settings list
 
 static const char kLCWInjectorKey;
 static const char kLCWRegisteredKey;
 
-static NSSet<NSString *> *LCWInterfaceTitles(void) {
-    static NSSet<NSString *> *titles;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        titles = [NSSet setWithArray:@[
-            @"外观", @"外觀", @"Interface", @"interface", @"Interfaz", @"interfaccia",
-            @"Schnittstelle", @"インターフェース", @"인터페이스", @"interfejs",
-            @"интерфейс", @"gränssnitt", @"arayüz", @"giao diện", @"الواجهة"
-        ]];
-    });
-    return titles;
-}
-
-static BOOL LCWViewContainsTitle(UIView *view) {
-    if ([view isKindOfClass:UILabel.class]) {
-        NSString *text = ((UILabel *)view).text;
-        if (text.length && [LCWInterfaceTitles() containsObject:text]) return YES;
-    }
-    if ([view isKindOfClass:UIButton.class]) {
-        NSString *text = [((UIButton *)view) titleForState:UIControlStateNormal];
-        if (text.length && [LCWInterfaceTitles() containsObject:text]) return YES;
-    }
-    for (UIView *sub in view.subviews) {
-        if (LCWViewContainsTitle(sub)) return YES;
-    }
-    return NO;
-}
-
+// The Interface section owns the only UIStepper in Settings (icon columns), so its
+// presence in a visible cell is a language-independent anchor for that section.
 static BOOL LCWViewContainsStepper(UIView *view) {
     if ([view isKindOfClass:UIStepper.class]) return YES;
     for (UIView *sub in view.subviews) {
         if (LCWViewContainsStepper(sub)) return YES;
-    }
-    return NO;
-}
-
-static BOOL LCWViewContainsFragment(UIView *view, NSString *fragment) {
-    if ([view isKindOfClass:UILabel.class]) {
-        NSString *text = ((UILabel *)view).text;
-        if (text.length && [text containsString:fragment]) return YES;
-    }
-    for (UIView *sub in view.subviews) {
-        if (LCWViewContainsFragment(sub, fragment)) return YES;
     }
     return NO;
 }
@@ -432,6 +269,10 @@ static void LCWSwizzleListObject(id obj);
                                                    object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
 - (void)configChanged {
@@ -508,30 +349,8 @@ static void LCWSwizzleListObject(id obj);
 
 - (NSInteger)findInterfaceSectionInCollectionView:(UICollectionView *)cv {
     if ([self isAppGridCollectionView:cv]) return -1;
-
-    // Ask the dataSource for every section header directly (do not rely on visible
-    // supplementary elements, which are only materialized for on-screen sections).
-    id ds = cv.dataSource;
-    Class base = LCWBaseClass(ds);
-    SEL headerSel = @selector(collectionView:viewForSupplementaryElementOfKind:at:);
-    IMP headerImp = LCWBaseIMP(ds, headerSel);
-    NSInteger sections = [cv numberOfSections];
-    if (headerImp) {
-        for (NSInteger s = 0; s < sections; s++) {
-            UICollectionReusableView *v = ((UICollectionReusableView *(*)(id, SEL, UICollectionView *, NSString *, NSIndexPath *))headerImp)(
-                ds, headerSel, cv, UICollectionElementKindSectionHeader, [NSIndexPath indexPathForItem:0 inSection:s]);
-            if (v && LCWViewContainsTitle(v)) return s;
-        }
-    }
-
-    // Fallback: look for the icon-columns stepper in visible cells.
     for (UICollectionViewCell *cell in cv.visibleCells) {
-        if (LCWViewContainsStepper(cell)
-            || LCWViewContainsFragment(cell, @"每行")
-            || LCWViewContainsFragment(cell, @"每列")
-            || LCWViewContainsFragment(cell, @"Icons")
-            || LCWViewContainsFragment(cell, @"深色模式图标")
-            || LCWViewContainsFragment(cell, @"Dark Mode Icon")) {
+        if (LCWViewContainsStepper(cell)) {
             NSIndexPath *ip = [cv indexPathForCell:cell];
             if (ip) return ip.section;
         }
@@ -540,15 +359,8 @@ static void LCWSwizzleListObject(id obj);
 }
 
 - (NSInteger)findInterfaceSectionInTableView:(UITableView *)tv {
-    NSInteger sections = tv.numberOfSections;
-    for (NSInteger s = 0; s < sections; s++) {
-        UIView *h = [tv headerViewForSection:s];
-        if (h && LCWViewContainsTitle(h)) return s;
-    }
     for (UITableViewCell *cell in tv.visibleCells) {
-        if (LCWViewContainsStepper(cell)
-            || LCWViewContainsFragment(cell, @"每行")
-            || LCWViewContainsFragment(cell, @"Icons Per Row")) {
+        if (LCWViewContainsStepper(cell)) {
             NSIndexPath *ip = [tv indexPathForCell:cell];
             if (ip) return ip.section;
         }
@@ -757,11 +569,19 @@ static void LCWCVSetDataSource(id self, SEL _cmd, id dataSource) {
     }
 }
 
+static BOOL LCWIsOwnSettingsTableView(UITableView *tv) {
+    UIViewController *vc = LCWNearestViewController(tv);
+    if (!vc) return NO;
+    const char *name = class_getName(object_getClass(vc));
+    return name && strcmp(name, "LCWallpaperSettingsController") == 0;
+}
+
 static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
     if (gOrigCVLayout) ((void (*)(id, SEL))gOrigCVLayout)(self, _cmd);
     if (!self.window) return;
     if (LCWIsAppGridObject(self.dataSource) || LCWIsAppGridObject(self.delegate)) {
         LCWAttachWallpaperToCollection(self);
+        return;
     }
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
     if (!inj) {
@@ -775,7 +595,7 @@ static void LCWCVLayoutSubviews(UICollectionView *self, SEL _cmd) {
 
 static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     if (gOrigTVLayout) ((void (*)(id, SEL))gOrigTVLayout)(self, _cmd);
-    if (!self.window) return;
+    if (!self.window || LCWIsOwnSettingsTableView(self)) return;
     LCWListInjector *inj = objc_getAssociatedObject(self, &kLCWInjectorKey);
     if (!inj) {
         inj = [LCWListInjector new];
@@ -1110,14 +930,6 @@ static void LCWallpaperAddOnInstall(void) {
         if (tvLayout) {
             gOrigTVLayout = method_getImplementation(tvLayout);
             method_setImplementation(tvLayout, (IMP)LCWTVLayoutSubviews);
-        }
-        LCWInstallAppListHook();
-
-        // The SwiftUI framework class may not be loaded at constructor time.
-        if (NSClassFromString(@"LiveContainerSwiftUI.LCAppListViewController") == nil) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                LCWInstallAppListHook();
-            });
         }
     });
 }
