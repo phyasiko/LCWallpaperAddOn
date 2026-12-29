@@ -1,33 +1,82 @@
+<div align="center">
+
 # LCWallpaperAddOn
 
-独立的 LiveContainer 主屏幕壁纸 **dylib 模块**（不是 IPA，也不依赖 `LCGridLayout-slim`），适配 LiveContainer nightly 已原生网格化的 Apps 主屏。
+为 LiveContainer 主屏幕提供原生质感的固定壁纸
 
-## 功能
+[![Release](https://img.shields.io/github/v/release/phyasiko/LCWallpaperAddOn?sort=semver&style=flat-square&label=release&color=0A84FF)](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest)
+![Platform](https://img.shields.io/badge/iOS-15.0%2B-black?style=flat-square&logo=apple&logoColor=white)
+![Arch](https://img.shields.io/badge/arch-arm64-555555?style=flat-square)
+![Host](https://img.shields.io/badge/LiveContainer-nightly-34C759?style=flat-square)
+[![Downloads](https://img.shields.io/github/downloads/phyasiko/LCWallpaperAddOn/total?style=flat-square&label=downloads&color=8E8E93)](https://github.com/phyasiko/LCWallpaperAddOn/releases)
 
-- 通过 `UICollectionView.setDataSource:` 与 `layoutSubviews` 识别 `LCAppGrid` 的 `collection`，将 `LCWallpaperView` 安装为 `backgroundView`：铺满主屏、固定在图标下方、不随网格滚动，不影响其它 CollectionView
-- 模糊 / 变暗可调，实时预览，保证图标与文字可读性
-- 使用系统 `PHPicker` 选图，无需相册权限；图片与偏好保存在 App Support / UserDefaults
-- **唯一设置入口**：注入到原生「设置 → 外观」区块（每行图标数附近），不向 `LCUITweakHelper` 注册第二个入口，不在「插件管理」重复出现
-- 隐藏主屏垂直滚动条，并在本地化入口精确屏蔽「共多少个 App」文案，不影响其它提示文案
-- 修复拖拽图标释放落位时短暂出现的黑色方框：在 `LCAppGrid` 的落位预览参数中将背景设为透明
-- 中 / 繁 / 英文案
+</div>
+
+## 简介
+
+LCWallpaperAddOn 是一个 LiveContainer 模块（dylib），为 Apps 主屏幕添加一张固定的背景壁纸，并提供模糊、变暗两档可调效果，让图标与文字在任意壁纸上保持清晰可读。
+
+## 核心优势
+
+- **原生观感**：壁纸挂在网格容器背景层，固定于图标下方，滚动时不跟随位移，与系统主屏背景的观感一致。
+- **唯一入口**：设置项注入 `设置 → 外观` 区块，沿用系统列表样式，不在「插件管理」重复出现。
+- **细节到位**：自动隐藏主屏滚动条与底部 App 计数，界面保持干净；修复图标拖拽落位时的黑色方框。
+- **实时可调**：模糊与变暗支持 0–100% 连续调节并实时预览，采用系统材质模糊，兼顾观感与性能。
+- **轻量无感**：使用系统 PHPicker 选图，无需相册权限；图片与偏好独立存储，不改动宿主源码。
+- **稳定可控**：进程级防重复加载、壁纸解码缓存、后台编码写盘，避免主线程卡顿与 Hook 重复链接。
 
 ## 安装
 
-将 CI 产出的 `LCWallpaperAddOn.dylib` 放到 LiveContainer 的：
+1. 从 [Releases](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest) 下载 `LCWallpaperAddOn.dylib`
+2. 放入 LiveContainer 的 `Documents/Tweaks/UIAddOns/` 目录
+3. 重启 LiveContainer
+4. 打开 `设置 → 外观`，在底部进入「主屏幕壁纸」
 
-```
-Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib
-```
+## 使用
 
-重启 LiveContainer，进入「设置 → 外观」，在底部即可看到「主屏幕壁纸」。
+| 功能 | 说明 |
+| --- | --- |
+| 启用主屏幕壁纸 | 总开关，关闭后恢复系统默认背景 |
+| 选择 / 更换壁纸 | 从系统相册选图（PHPicker，无需相册权限） |
+| 移除壁纸 | 删除已选图片并关闭开关 |
+| 模糊 / 变暗 | 0–100% 连续调节，实时预览并作用于主屏 |
+
+<details>
+<summary>数据与配置</summary>
+
+- 偏好存储（`NSUserDefaults`）：`LCWallpaper.enabled`、`LCWallpaper.blur`、`LCWallpaper.darken`
+- 壁纸文件：`Application Support/LCWallpaper/wallpaper.jpg`
+- 所有数据保存在应用沙盒内
+
+</details>
+
+## 兼容性
+
+| 项目 | 要求 |
+| --- | --- |
+| 系统 | iOS 15.0 及以上 |
+| 架构 | arm64 |
+| 宿主 | LiveContainer nightly（原生网格 Apps 主屏） |
+| 安装形态 | UI AddOn 模块（`Documents/Tweaks/UIAddOns/`） |
 
 ## 构建
 
-GitHub Actions（macOS runner）运行 `scripts/build.sh`：
+由 GitHub Actions 在 macOS runner 上执行，产物随 Release 发布：
 
 ```bash
 bash scripts/build.sh
 ```
 
-产物 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。
+产物为 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。版本号维护在 `VERSION`，CI 以 `v<VERSION>` 命名发布并更新同名资产。
+
+## 版本
+
+| 版本 | 说明 |
+| --- | --- |
+| **v1.0.0** | 首个正式版，功能完整并通过真机验证 |
+| v0.x | 开发期迭代，仅作历史留存 |
+
+## 注意
+
+- 产物为 ad-hoc 签名，分发到其他设备前请按需重签。
+- 模块依赖 LiveContainer 的主屏实现，宿主大幅改动后可能需要适配。

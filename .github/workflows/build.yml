@@ -46,16 +46,20 @@ jobs:
       - name: Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_NUM: ${{ github.run_number }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          TAG="build-${RUN_NUM}"
-          NOTES="独立 LiveContainer 主屏幕壁纸模块 Build ${RUN_NUM}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          VERSION="$(tr -d ' \r\n' < VERSION)"
+          if [ -z "$VERSION" ]; then
+            echo "VERSION file is empty" >&2
+            exit 1
+          fi
+          TAG="v${VERSION}"
+          NOTES="LiveContainer 主屏幕壁纸模块 v${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt --clobber
           else
             gh release create "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt \
-              --title "LCWallpaperAddOn Build ${RUN_NUM}" \
+              --title "v${VERSION}" \
               --notes "$NOTES" \
               --target "$TARGET_SHA"
           fi
