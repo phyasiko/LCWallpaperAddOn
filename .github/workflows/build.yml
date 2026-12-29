@@ -4,6 +4,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -39,3 +42,20 @@ jobs:
           name: build-log
           path: build.log
           if-no-files-found: ignore
+
+      - name: Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_NUM: ${{ github.run_number }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          TAG="build-${RUN_NUM}"
+          NOTES="独立 LiveContainer 主屏幕壁纸模块 Build ${RUN_NUM}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" dist/LCWallpaperAddOn.dylib SHA256SUMS.txt \
+              --title "LCWallpaperAddOn Build ${RUN_NUM}" \
+              --notes "$NOTES" \
+              --target "$TARGET_SHA"
+          fi
