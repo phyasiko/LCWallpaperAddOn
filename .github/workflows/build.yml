@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'macOS runner 标签（默认 macos-15-intel；主标签排队过久时可改选 macos-26-intel）'
+        description: 'macOS runner 标签（默认 macos-26-intel；需要旧 Xcode 时可改选 macos-15-intel）'
         required: false
-        default: macos-15-intel
+        default: macos-26-intel
         type: choice
         options:
-          - macos-15-intel
           - macos-26-intel
+          - macos-15-intel
 
 permissions:
   contents: write
@@ -27,12 +27,12 @@ concurrency:
 
 jobs:
   build:
-    name: build (${{ inputs.runner || 'macos-15-intel' }})
-    # 单作业顺序执行，固定使用 Intel runner 交叉编译为 arm64（Intel 池与 arm64 池容量相互独立）。
+    name: build (${{ inputs.runner || 'macos-26-intel' }})
+    # 单作业顺序执行，默认 macOS 26 Intel runner 交叉编译为 arm64（产物架构由 build.sh 决定）。
     # 不使用 macOS arm64 标签（macos-15 / macos-26 / macos-latest）：该容量池在高峰期长期排队。
     # 也不做多标签并行抢占：未抢到 runner 的兄弟作业会一直停留在 queued，Actions 没有单作业取消接口，
-    # 整个运行无法收尾；现在作业结束即运行结束，主标签拥堵时用 workflow_dispatch 手动改选标签。
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    # 整个运行无法收尾；现在作业结束即运行结束，需要旧 Xcode 时用 workflow_dispatch 改选标签。
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     timeout-minutes: 30
     steps:
       - name: Checkout

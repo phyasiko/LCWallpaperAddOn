@@ -19,7 +19,7 @@ xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" \
   -Wno-unused-parameter -Wno-deprecated-declarations \
   -framework Foundation -framework UIKit -framework PhotosUI -framework QuartzCore -framework CoreGraphics \
   -install_name "@rpath/${NAME}.dylib" \
-  -Wl,-undefined,error Sources/LCWallpaperAddOn.m -o "$OUTPUT"
+  Sources/LCWallpaperAddOn.m -o "$OUTPUT"
 
 codesign --force --sign "-" --timestamp=none "$OUTPUT"
 codesign --verify --strict --verbose=2 "$OUTPUT"

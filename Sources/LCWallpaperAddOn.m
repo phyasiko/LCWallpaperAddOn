@@ -25,6 +25,16 @@ static NSString *const LCWChangeNote  = @"LCWallpaperDidChangeNotification";
 
 static NSInteger gLCWRevision = 1;
 
+// Import ordering: the token is read/written only on the main thread; encoding
+// and writing run on a dedicated serial queue so the latest selection wins.
+static NSUInteger gLCWImportToken = 0;
+static dispatch_queue_t LCWImportQueue(void) {
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("LCWallpaper.import", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
 static NSUserDefaults *LCWDefaults(void) { return NSUserDefaults.standardUserDefaults; }
 
 static BOOL LCWEnabled(void) {
@@ -105,19 +115,98 @@ static UIImage *LCWWallpaperImage(void) {
     return img;
 }
 
-static UIBlurEffect *LCWBlurEffect(CGFloat blur) {
-    static UIBlurEffect *material = nil, *thin = nil, *ultraThin = nil;
+// UIKit exposes only fixed UIBlurEffect styles, and Apple warns against setting
+// alpha < 1 on UIVisualEffectView. A paused UIViewPropertyAnimator scrubbing
+// nil -> UIBlurEffect (iOS 10+ public API) gives continuous 0..1 intensity with
+// one blur pass, no private APIs, and correct offscreen compositing.
+@interface LCWBlurController : NSObject
+@property(nonatomic, weak, readonly) UIVisualEffectView *view;
+@property(nonatomic, assign) CGFloat intensity;
+- (instancetype)initWithView:(UIVisualEffectView *)view;
+- (void)sync;
+@end
+
+@implementation LCWBlurController {
+    UIViewPropertyAnimator *_animator;
+}
+
+- (instancetype)initWithView:(UIVisualEffectView *)view {
+    if ((self = [super init])) {
+        _view = view;
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(lcwHandleForeground)
+                                                   name:UIApplicationWillEnterForegroundNotification
+                                                 object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [_animator stopAnimation:YES];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)setIntensity:(CGFloat)intensity {
+    CGFloat v = MAX(0.0, MIN(1.0, intensity));
+    if (fabs(_intensity - v) < 0.001) return;
+    _intensity = v;
+    [self lcwApply];
+}
+
+- (void)lcwHandleForeground {
+    // CoreAnimation can settle a leftover effect animation while backgrounded.
+    if (_intensity > 0.001) [self sync];
+}
+
+- (void)sync {
+    UIVisualEffectView *v = self.view;
+    if (!v) return;
+    if (_intensity <= 0.001) {
+        [_animator stopAnimation:YES];
+        _animator = nil;
+        v.effect = nil;
+        return;
+    }
+    [self lcwRebuildAnimator];
+    _animator.fractionComplete = _intensity;
+}
+
+- (void)lcwApply {
+    UIVisualEffectView *v = self.view;
+    if (!v) return;
+    if (_intensity <= 0.001) {
+        [_animator stopAnimation:YES];
+        _animator = nil;
+        v.effect = nil;
+        return;
+    }
+    if (!_animator || _animator.state == UIViewAnimatingStateStopped) {
+        [self lcwRebuildAnimator];
+    }
+    _animator.fractionComplete = _intensity;
+}
+
+- (void)lcwRebuildAnimator {
+    [_animator stopAnimation:YES];
+    _animator = nil;
+    UIVisualEffectView *v = self.view;
+    if (!v) return;
+    v.effect = nil;
+    static UIBlurEffect *target = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        material = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
-        thin = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-        ultraThin = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial];
+        target = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
     });
-    if (blur > 0.70) return material;
-    if (blur > 0.40) return thin;
-    if (blur > 0.10) return ultraThin;
-    return nil;
+    __weak UIVisualEffectView *weakView = v;
+    UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:1.0
+                                                                                 curve:UIViewAnimationCurveLinear
+                                                                            animations:^{
+        weakView.effect = target;
+    }];
+    animator.pausesOnCompletion = YES;
+    _animator = animator;
 }
+@end
 
 static NSString *LCWLoc(NSString *zhHans, NSString *zhHant, NSString *en) {
     NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"";
@@ -144,6 +233,7 @@ static const char kLCWWallpaperKey;
 @property(nonatomic, weak) UICollectionView *collectionView;
 @property(nonatomic, strong) UIImageView *imageView;
 @property(nonatomic, strong) UIVisualEffectView *blurView;
+@property(nonatomic, strong) LCWBlurController *blurController;
 @property(nonatomic, strong) UIView *dimView;
 @property(nonatomic, assign) NSInteger appliedRevision;
 - (void)reload;
@@ -171,6 +261,7 @@ static const char kLCWWallpaperKey;
         _blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _blurView.userInteractionEnabled = NO;
         [self addSubview:_blurView];
+        _blurController = [[LCWBlurController alloc] initWithView:_blurView];
 
         _dimView = [[UIView alloc] initWithFrame:self.bounds];
         _dimView.backgroundColor = UIColor.blackColor;
@@ -193,11 +284,8 @@ static const char kLCWWallpaperKey;
     if (self.imageView.image != img) self.imageView.image = img;
 
     CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
-    UIBlurEffect *effect = LCWBlurEffect(blur);
-    // LCWBlurEffect returns cached instances, so a pointer check skips redundant
-    // effect reassignments while dragging a slider inside the same tier.
-    if (self.blurView.effect != effect) self.blurView.effect = effect;
-    self.blurView.hidden = (effect == nil);
+    self.blurView.hidden = (blur <= 0.001);
+    self.blurController.intensity = blur;
 
     CGFloat darken = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefDarken, 0.0)));
     self.dimView.alpha = darken;
@@ -214,6 +302,11 @@ static const char kLCWWallpaperKey;
     self.imageView.frame = self.bounds;
     self.blurView.frame = self.bounds;
     self.dimView.frame = self.bounds;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) [self.blurController sync];
 }
 
 - (void)dealloc {
@@ -237,8 +330,43 @@ static BOOL LCWIsAppGridObject(id obj) {
     return LCWHasClassSuffix(obj, suffix, sizeof(suffix) - 1);
 }
 
+// Weak reference to the surface that actually displays the wallpaper, used by the
+// settings preview to match the real home-window aspect ratio (iPad rotation and
+// Split View change it dynamically).
+static __weak UICollectionView *gLCWAppGridCollection = nil;
+
+static UIWindow *LCWForegroundKeyWindow(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] ||
+            scene.activationState != UISceneActivationStateForegroundActive) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (ws.keyWindow) return ws.keyWindow;
+        for (UIWindow *candidate in ws.windows) {
+            if (candidate.isKeyWindow) return candidate;
+        }
+    }
+    return nil;
+}
+
+static CGFloat LCWPreviewAspectRatioForWindow(UIWindow *window) {
+    UICollectionView *cv = gLCWAppGridCollection;
+    // Only trust the app grid when it belongs to the preview's own window/scene.
+    if (cv && (!window || cv.window == window)) {
+        CGRect b = cv.bounds;
+        if (b.size.width > 1.0 && b.size.height > 1.0) return b.size.width / b.size.height;
+    }
+    UIWindow *win = window ?: LCWForegroundKeyWindow();
+    if (win) {
+        CGRect b = win.bounds;
+        if (b.size.width > 1.0 && b.size.height > 1.0) return b.size.width / b.size.height;
+    }
+    CGRect sb = UIScreen.mainScreen.bounds;
+    return sb.size.height > 1.0 ? sb.size.width / sb.size.height : 0.5625;
+}
+
 static void LCWAttachWallpaperToCollection(UICollectionView *cv) {
     if (!cv) return;
+    gLCWAppGridCollection = cv;
     LCWallpaperView *wv = objc_getAssociatedObject(cv, &kLCWWallpaperKey);
     if (![wv isKindOfClass:LCWallpaperView.class]) {
         wv = [[LCWallpaperView alloc] initWithFrame:cv.bounds];
@@ -716,7 +844,11 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 @interface LCWPreviewCell : UITableViewCell
 @property(nonatomic, strong) UIImageView *wallpaperView;
 @property(nonatomic, strong) UIVisualEffectView *blurOverlay;
+@property(nonatomic, strong) LCWBlurController *blurController;
 @property(nonatomic, strong) UIView *dimOverlay;
+@property(nonatomic, strong) NSLayoutConstraint *previewWidth;
+@property(nonatomic, strong) NSLayoutConstraint *previewHeight;
+- (void)updateAspectRatio;
 @end
 
 @implementation LCWPreviewCell
@@ -736,6 +868,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         _blurOverlay.translatesAutoresizingMaskIntoConstraints = NO;
         _blurOverlay.userInteractionEnabled = NO;
         [_wallpaperView addSubview:_blurOverlay];
+        _blurController = [[LCWBlurController alloc] initWithView:_blurOverlay];
 
         _dimOverlay = [[UIView alloc] initWithFrame:CGRectZero];
         _dimOverlay.translatesAutoresizingMaskIntoConstraints = NO;
@@ -743,12 +876,14 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         _dimOverlay.userInteractionEnabled = NO;
         [_wallpaperView addSubview:_dimOverlay];
 
+        _previewWidth = [_wallpaperView.widthAnchor constraintEqualToConstant:180.0];
+        _previewHeight = [_wallpaperView.heightAnchor constraintEqualToConstant:180.0];
         [NSLayoutConstraint activateConstraints:@[
-            [_wallpaperView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16.0],
-            [_wallpaperView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16.0],
+            [_wallpaperView.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
             [_wallpaperView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8.0],
             [_wallpaperView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8.0],
-            [_wallpaperView.heightAnchor constraintEqualToConstant:180.0],
+            _previewWidth,
+            _previewHeight,
             [_blurOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
             [_blurOverlay.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
             [_blurOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
@@ -758,14 +893,40 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
             [_dimOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
             [_dimOverlay.bottomAnchor constraintEqualToAnchor:_wallpaperView.bottomAnchor],
         ]];
+        [self updateAspectRatio];
     }
     return self;
 }
 
+// Keep the preview's width/height ratio identical to the real wallpaper surface,
+// bounded to fit the settings row. Rotation and Split View resize call this from
+// layoutSubviews; the epsilon guard avoids redundant constraint updates.
+- (void)updateAspectRatio {
+    CGFloat availWidth = CGRectGetWidth(self.contentView.bounds) - 32.0;
+    if (availWidth < 80.0) availWidth = CGRectGetWidth(UIScreen.mainScreen.bounds) - 32.0;
+    if (availWidth < 80.0) availWidth = 280.0;
+    CGFloat ratio = LCWPreviewAspectRatioForWindow(self.window);
+    if (!(ratio > 0.1 && ratio < 10.0)) ratio = 0.5625;
+    CGFloat h = availWidth / ratio;
+    CGFloat w = availWidth;
+    if (h > 240.0) { h = 240.0; w = 240.0 * ratio; }
+    if (fabs(_previewWidth.constant - w) > 0.5) _previewWidth.constant = w;
+    if (fabs(_previewHeight.constant - h) > 0.5) _previewHeight.constant = h;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self updateAspectRatio];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window) [self.blurController sync];
+}
+
 - (void)applyBlur:(CGFloat)blur darken:(CGFloat)darken {
-    UIBlurEffect *effect = LCWBlurEffect(blur);
-    if (self.blurOverlay.effect != effect) self.blurOverlay.effect = effect;
-    self.blurOverlay.hidden = (effect == nil);
+    self.blurOverlay.hidden = (blur <= 0.001);
+    self.blurController.intensity = blur;
     self.dimOverlay.alpha = darken;
     self.dimOverlay.hidden = (darken <= 0.001);
 }
@@ -850,6 +1011,7 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 }
 
 - (void)refreshPreview {
+    [self.previewCell updateAspectRatio];
     self.previewCell.wallpaperView.image = LCWWallpaperImage();
     [self.previewCell applyBlur:LCWNumber(LCWPrefBlur, 0.0) darken:LCWNumber(LCWPrefDarken, 0.0)];
 }
@@ -948,6 +1110,22 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     LCWNotifyChanged();
 }
 
+// Main thread only. Roll back a failed selection without invalidating an earlier
+// valid one, then re-sync from disk: a preceding write may have succeeded while
+// this token was active but its UI callback was skipped as expired.
+- (void)lcwRollbackImportToken:(NSUInteger)token {
+    if (token != gLCWImportToken) return;
+    gLCWImportToken = token - 1;
+    BOOL has = LCWHasWallpaperFile();
+    LCWWallpaperImageInvalidate();
+    [LCWDefaults() setBool:has forKey:LCWPrefEnabled];
+    [LCWDefaults() synchronize];
+    self.enableSwitch.on = has;
+    [self refreshPreview];
+    [self.tableView reloadData];
+    LCWNotifyChanged();
+}
+
 - (void)presentPicker {
     PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
     cfg.filter = [PHPickerFilter imagesFilter];
@@ -961,33 +1139,55 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *provider = results.firstObject.itemProvider;
     if (!provider || ![provider canLoadObjectOfClass:UIImage.class]) return;
+    NSUInteger token = ++gLCWImportToken;
     __weak LCWallpaperSettingsController *weakSelf = self;
     NSString *path = LCWWallpaperFile();
     [provider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) {
-        (void)error;
         UIImage *img = [object isKindOfClass:UIImage.class] ? (UIImage *)object : nil;
-        if (!img) return;
-        // JPEG encoding and disk write can take tens of milliseconds for large
-        // photos, so keep them off the main thread and only bounce back for UI.
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *data = UIImageJPEGRepresentation(img, 0.92);
-            if (!data || ![data writeToFile:path atomically:YES]) return;
+        if (!img) {
+            NSLog(@"[LCWallpaper] import failed: image load error=%@", error.localizedDescription ?: @"unknown");
             dispatch_async(dispatch_get_main_queue(), ^{
-                LCWallpaperSettingsController *strongSelf = weakSelf;
-                LCWWallpaperImageInvalidate();
-                [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
-                [LCWDefaults() synchronize];
-                strongSelf.enableSwitch.on = YES;
-                [strongSelf refreshPreview];
-                [strongSelf.tableView reloadData];
-                LCWNotifyChanged();
+                [weakSelf lcwRollbackImportToken:token];
+            });
+            return;
+        }
+        // Check the selection order on the main thread, then encode and write on
+        // a serial queue so an older task can never overwrite a newer selection.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (token != gLCWImportToken) return;
+            dispatch_async(LCWImportQueue(), ^{
+                NSData *data = UIImageJPEGRepresentation(img, 0.92);
+                NSError *writeErr = nil;
+                if (!data || ![[NSFileManager defaultManager] createDirectoryAtPath:LCWWallpaperDirectory()
+                                                      withIntermediateDirectories:YES attributes:nil error:&writeErr] ||
+                    ![data writeToFile:path options:NSDataWritingAtomic error:&writeErr]) {
+                    NSLog(@"[LCWallpaper] import failed: %@", writeErr.localizedDescription ?: @"JPEG encode failed");
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [weakSelf lcwRollbackImportToken:token];
+                    });
+                    return;
+                }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (token != gLCWImportToken) return;
+                    LCWallpaperSettingsController *strongSelf = weakSelf;
+                    LCWWallpaperImageInvalidate();
+                    [LCWDefaults() setBool:YES forKey:LCWPrefEnabled];
+                    [LCWDefaults() synchronize];
+                    strongSelf.enableSwitch.on = YES;
+                    [strongSelf refreshPreview];
+                    [strongSelf.tableView reloadData];
+                    LCWNotifyChanged();
+                });
             });
         });
     }];
 }
 
 - (void)removeWallpaper {
-    [[NSFileManager defaultManager] removeItemAtPath:LCWWallpaperFile() error:nil];
+    NSError *err = nil;
+    if (![[NSFileManager defaultManager] removeItemAtPath:LCWWallpaperFile() error:&err]) {
+        NSLog(@"[LCWallpaper] remove failed: %@", err.localizedDescription);
+    }
     LCWWallpaperImageInvalidate();
     [LCWDefaults() setBool:NO forKey:LCWPrefEnabled];
     [LCWDefaults() synchronize];
