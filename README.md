@@ -4,7 +4,7 @@
 
 为 LiveContainer 主屏幕提供原生质感的固定壁纸
 
-[![Release](https://img.shields.io/github/v/release/phyasiko/LCWallpaperAddOn?sort=semver&style=flat-square&label=release&color=0A84FF)](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest)
+[![Release](https://img.shields.io/github/v/release/phyasiko/LCWallpaperAddOn?style=flat-square&label=release&color=0A84FF)](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest)
 ![Platform](https://img.shields.io/badge/iOS-15.0%2B-black?style=flat-square&logo=apple&logoColor=white)
 ![Arch](https://img.shields.io/badge/arch-arm64-555555?style=flat-square)
 ![Host](https://img.shields.io/badge/LiveContainer-nightly-34C759?style=flat-square)
@@ -67,16 +67,16 @@ LCWallpaperAddOn 是一个 LiveContainer 模块（dylib），为 Apps 主屏幕�
 bash scripts/build.sh
 ```
 
-产物为 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。版本号维护在 `VERSION`，CI 以 `v<VERSION>` 命名发布并更新同名资产。
+产物为 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。版本号维护在 `VERSION`（`MAJOR.MINOR`，每次构建自动 +0.1），CI 以 `LCWallpaperAddOn-V<VERSION>` 命名独立 Release 并回写下一版本号。
 
-CI 为单作业 Intel runner（默认 `macos-15-intel` 交叉编译固定输出 arm64；主标签拥堵时在 Actions 手动 `Run workflow` 改选 `macos-26-intel`），并校验架构、ad-hoc 签名、`SHA256SUMS.txt` 与安装标记。
+CI 为单作业 Intel runner（默认 `macos-26-intel` 交叉编译固定输出 arm64；需要旧 Xcode 时在 Actions 手动 `Run workflow` 改选 `macos-15-intel`），并校验架构、ad-hoc 签名、`SHA256SUMS.txt` 与安装标记。
 
 ## 版本
 
 | 版本 | 说明 |
 | --- | --- |
-| **v1.0.0** | 首个正式版，功能完整并通过真机验证 |
-| v0.x | 开发期迭代，仅作历史留存 |
+| **LCWallpaperAddOn-V0.1** | 无级模糊、真实比例预览与导入一致性优化后的新版本序列起点 |
+| LCWallpaperAddOn-V0.1.0 ~ V1.0.1 | 历史版本，仅作留存 |
 
 ## 注意
 

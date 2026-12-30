@@ -87,12 +87,12 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="$(tr -d ' \r\n' < VERSION)"
-          case "$VERSION" in
-            [0-9]*.[0-9]*.[0-9]*) ;;
-            *) echo "Invalid VERSION: $VERSION" >&2; exit 1 ;;
-          esac
-          TAG="LCWallpaperAddOn-${VERSION}"
-          NOTES="LiveContainer 主屏幕壁纸模块 ${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+            echo "Invalid VERSION: $VERSION (expected MAJOR.MINOR, e.g. 0.1)" >&2
+            exit 1
+          fi
+          TAG="LCWallpaperAddOn-V${VERSION}"
+          NOTES="LiveContainer 主屏幕壁纸模块 V${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
           RELEASE_DIR="${RUNNER_TEMP}/${TAG}"
           mkdir -p "$RELEASE_DIR"
           cp dist/LCWallpaperAddOn.dylib "$RELEASE_DIR/LCWallpaperAddOn.dylib"
@@ -110,9 +110,9 @@ jobs:
               --target "$TARGET_SHA"
           fi
           # Each successful build publishes its own release, then advances the
-          # patch number for the next one. [skip ci] avoids a rebuild loop.
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
-          NEXT="${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+          # minor number by 0.1 for the next one. [skip ci] avoids a rebuild loop.
+          IFS='.' read -r MAJOR MINOR <<< "$VERSION"
+          NEXT="${MAJOR}.$((10#$MINOR + 1))"
           printf '%s\n' "$NEXT" > VERSION
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
