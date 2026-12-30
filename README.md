@@ -75,7 +75,7 @@ CI 为单作业 Intel runner（默认 `macos-26-intel` 交叉编译固定输出 
 
 | 版本 | 说明 |
 | --- | --- |
-| **LCWallpaperAddOn-V0.1** | 无级模糊、真实比例预览与导入一致性优化后的新版本序列起点 |
+| **LCWallpaperAddOn-V1.1** | 无级模糊、真实比例预览与导入一致性优化版 |
 | LCWallpaperAddOn-V0.1.0 ~ V1.0.1 | 历史版本，仅作留存 |
 
 ## 注意

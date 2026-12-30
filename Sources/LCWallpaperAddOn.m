@@ -204,6 +204,11 @@ static UIImage *LCWWallpaperImage(void) {
         weakView.effect = target;
     }];
     animator.pausesOnCompletion = YES;
+    // Setting fractionComplete on an inactive animator implicitly starts it, so
+    // it would run to full blur on its own and ignore slider direction. Start
+    // and immediately pause it so fractionComplete scrubs deterministically.
+    [animator startAnimation];
+    [animator pauseAnimation];
     _animator = animator;
 }
 @end
@@ -841,11 +846,16 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 
 #pragma mark - Wallpaper settings page
 
+static const CGFloat kLCWPreviewRing = 4.0;
+
 @interface LCWPreviewCell : UITableViewCell
+@property(nonatomic, strong) UIView *previewFrame;
 @property(nonatomic, strong) UIImageView *wallpaperView;
 @property(nonatomic, strong) UIVisualEffectView *blurOverlay;
 @property(nonatomic, strong) LCWBlurController *blurController;
 @property(nonatomic, strong) UIView *dimOverlay;
+@property(nonatomic, strong) NSLayoutConstraint *frameWidth;
+@property(nonatomic, strong) NSLayoutConstraint *frameHeight;
 @property(nonatomic, strong) NSLayoutConstraint *previewWidth;
 @property(nonatomic, strong) NSLayoutConstraint *previewHeight;
 - (void)updateAspectRatio;
@@ -856,13 +866,27 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     if ((self = [super initWithStyle:style reuseIdentifier:reuseIdentifier])) {
         self.selectionStyle = UITableViewCellSelectionStyleNone;
+        // No inset-grouped card behind the preview: only the tight frame around
+        // the wallpaper is visible, so it never looks like a block inside a block.
+        self.backgroundColor = UIColor.clearColor;
+        self.contentView.backgroundColor = UIColor.clearColor;
+
+        _previewFrame = [[UIView alloc] initWithFrame:CGRectZero];
+        _previewFrame.translatesAutoresizingMaskIntoConstraints = NO;
+        _previewFrame.backgroundColor = UIColor.secondarySystemFillColor;
+        _previewFrame.layer.cornerRadius = 16.0;
+        _previewFrame.layer.borderWidth = 1.0;
+        _previewFrame.layer.borderColor = UIColor.separatorColor.CGColor;
+        _previewFrame.clipsToBounds = YES;
+        [self.contentView addSubview:_previewFrame];
+
         _wallpaperView = [[UIImageView alloc] initWithFrame:CGRectZero];
         _wallpaperView.translatesAutoresizingMaskIntoConstraints = NO;
         _wallpaperView.contentMode = UIViewContentModeScaleAspectFill;
         _wallpaperView.clipsToBounds = YES;
         _wallpaperView.layer.cornerRadius = 12.0;
-        _wallpaperView.backgroundColor = UIColor.secondarySystemFillColor;
-        [self.contentView addSubview:_wallpaperView];
+        _wallpaperView.backgroundColor = UIColor.clearColor;
+        [_previewFrame addSubview:_wallpaperView];
 
         _blurOverlay = [[UIVisualEffectView alloc] initWithEffect:nil];
         _blurOverlay.translatesAutoresizingMaskIntoConstraints = NO;
@@ -876,12 +900,18 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
         _dimOverlay.userInteractionEnabled = NO;
         [_wallpaperView addSubview:_dimOverlay];
 
-        _previewWidth = [_wallpaperView.widthAnchor constraintEqualToConstant:180.0];
-        _previewHeight = [_wallpaperView.heightAnchor constraintEqualToConstant:180.0];
+        _frameWidth = [_previewFrame.widthAnchor constraintEqualToConstant:180.0];
+        _frameHeight = [_previewFrame.heightAnchor constraintEqualToConstant:180.0];
+        _previewWidth = [_wallpaperView.widthAnchor constraintEqualToConstant:172.0];
+        _previewHeight = [_wallpaperView.heightAnchor constraintEqualToConstant:172.0];
         [NSLayoutConstraint activateConstraints:@[
-            [_wallpaperView.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
-            [_wallpaperView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8.0],
-            [_wallpaperView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8.0],
+            [_previewFrame.centerXAnchor constraintEqualToAnchor:self.contentView.centerXAnchor],
+            [_previewFrame.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:8.0],
+            [_previewFrame.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-8.0],
+            _frameWidth,
+            _frameHeight,
+            [_wallpaperView.centerXAnchor constraintEqualToAnchor:_previewFrame.centerXAnchor],
+            [_wallpaperView.centerYAnchor constraintEqualToAnchor:_previewFrame.centerYAnchor],
             _previewWidth,
             _previewHeight,
             [_blurOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
@@ -898,20 +928,28 @@ static void LCWTVLayoutSubviews(UITableView *self, SEL _cmd) {
     return self;
 }
 
-// Keep the preview's width/height ratio identical to the real wallpaper surface,
-// bounded to fit the settings row. Rotation and Split View resize call this from
-// layoutSubviews; the epsilon guard avoids redundant constraint updates.
+// The wallpaper keeps the exact aspect ratio of the real LCAppGrid surface;
+// _previewFrame is just one thin ring (kLCWPreviewRing) larger on every side.
+// Rotation and Split View resize call this from layoutSubviews; the epsilon
+// guard avoids redundant constraint updates.
 - (void)updateAspectRatio {
     CGFloat availWidth = CGRectGetWidth(self.contentView.bounds) - 32.0;
     if (availWidth < 80.0) availWidth = CGRectGetWidth(UIScreen.mainScreen.bounds) - 32.0;
     if (availWidth < 80.0) availWidth = 280.0;
     CGFloat ratio = LCWPreviewAspectRatioForWindow(self.window);
     if (!(ratio > 0.1 && ratio < 10.0)) ratio = 0.5625;
-    CGFloat h = availWidth / ratio;
-    CGFloat w = availWidth;
-    if (h > 240.0) { h = 240.0; w = 240.0 * ratio; }
+    CGFloat w = availWidth - 2.0 * kLCWPreviewRing;
+    CGFloat h = w / ratio;
+    if (h > 240.0 - 2.0 * kLCWPreviewRing) {
+        h = 240.0 - 2.0 * kLCWPreviewRing;
+        w = h * ratio;
+    }
+    CGFloat fw = w + 2.0 * kLCWPreviewRing;
+    CGFloat fh = h + 2.0 * kLCWPreviewRing;
     if (fabs(_previewWidth.constant - w) > 0.5) _previewWidth.constant = w;
     if (fabs(_previewHeight.constant - h) > 0.5) _previewHeight.constant = h;
+    if (fabs(_frameWidth.constant - fw) > 0.5) _frameWidth.constant = fw;
+    if (fabs(_frameHeight.constant - fh) > 0.5) _frameHeight.constant = fh;
 }
 
 - (void)layoutSubviews {
