@@ -365,8 +365,8 @@ static CGImageRef LCWCreateCGImage(CIImage *image, CGRect extent, CGColorSpaceRe
         if (!fallback) fallback = CGColorSpaceCreateDeviceRGB();
         outSpace = fallback;
     }
-    CGImageRef cg = [ctx createCGImage:image fromRect:extent format:kCIFormatRGBA8
-                             colorSpace:outSpace];
+    CGImageRef cg = [ctx createCGImage:[image imageByClampingToExtent] fromRect:extent
+                                format:kCIFormatRGBA8 colorSpace:outSpace];
     if (fallback) CGColorSpaceRelease(fallback);
     return cg;
 }
@@ -378,21 +378,32 @@ static UIImage *LCWBlurBaseImage(UIImage *source, NSUInteger gen) {
     }
     CIImage *oriented = LCWOrientedCIImage(source);
     if (!oriented) return nil;
-    CGSize base = oriented.extent.size;
+    CGRect baseRect = oriented.extent;
+    CGSize base = baseRect.size;
     CGSize small = CGSizeMake(MAX(1.0, floor(base.width * kLCWBlurDownscale)),
                               MAX(1.0, floor(base.height * kLCWBlurDownscale)));
     CGFloat scale = MAX(1e-4, small.width / base.width);
 
-    // Lanczos resampling (anti-aliased, sharp) instead of point/bilinear drawInRect.
+    // Lanczos treats samples outside the source extent as transparent black,
+    // which leaves alpha < 1 along the scaled borders. Feed it a finite,
+    // edge-clamped copy instead so the base (and everything derived from it)
+    // stays fully opaque; otherwise the blurred layer lets the sharp original
+    // wallpaper bleed through, most visibly at the top edge.
+    CGFloat pad = ceil(3.0 / scale) + 2.0;
+    CIImage *padded = [[oriented imageByClampingToExtent]
+                       imageByCroppingToRect:CGRectInset(baseRect, -pad, -pad)];
+    if (!padded) return nil;
     CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
-    [scaler setValue:oriented forKey:kCIInputImageKey];
+    [scaler setValue:padded forKey:kCIInputImageKey];
     [scaler setValue:@(scale) forKey:kCIInputScaleKey];
     [scaler setValue:@(1.0) forKey:kCIInputAspectRatioKey];
-    CGRect extent = CGRectMake(0.0, 0.0, small.width, small.height);
-    CIImage *input = [[scaler outputImage] imageByCroppingToRect:extent];
-    if (!input) return nil;
+    CIImage *scaled = [scaler outputImage];
+    if (!scaled) return nil;
+    CGRect safeRect = CGRectMake(scaled.extent.origin.x + pad * scale,
+                                 scaled.extent.origin.y + pad * scale,
+                                 small.width, small.height);
 
-    CGImageRef cg = LCWCreateCGImage(input, extent, CGImageGetColorSpace(source.CGImage));
+    CGImageRef cg = LCWCreateCGImage(scaled, safeRect, CGImageGetColorSpace(source.CGImage));
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:source.scale orientation:UIImageOrientationUp];
     CGImageRelease(cg);
@@ -423,17 +434,23 @@ static LCWBlurMip *LCWBlurMipForSource(UIImage *source, UIImage *baseImage, NSUI
     [levels addObject:baseImage];
     UIImage *prev = baseImage;
     for (NSUInteger i = 1; i < kLCWBlurMipLevels; i++) {
+        CGSize prevSize = LCWPixelSize(prev);
+        const CGFloat pad = 8.0;
         CIImage *ci = [[CIImage alloc] initWithCGImage:prev.CGImage];
+        CIImage *padded = [[ci imageByClampingToExtent]
+                           imageByCroppingToRect:CGRectInset(ci.extent, -pad, -pad)];
+        if (!padded) return nil;
         CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
-        [scaler setValue:ci forKey:kCIInputImageKey];
+        [scaler setValue:padded forKey:kCIInputImageKey];
         [scaler setValue:@(0.5) forKey:kCIInputScaleKey];
         [scaler setValue:@(1.0) forKey:kCIInputAspectRatioKey];
         CIImage *half = [scaler outputImage];
         if (!half) return nil;
-        CGRect he = CGRectMake(0.0, 0.0,
-                               MAX(1.0, round(half.extent.size.width)),
-                               MAX(1.0, round(half.extent.size.height)));
-        half = [half imageByCroppingToRect:he];
+        CGSize target = CGSizeMake(MAX(1.0, round(prevSize.width * 0.5)),
+                                   MAX(1.0, round(prevSize.height * 0.5)));
+        CGRect he = CGRectMake(half.extent.origin.x + pad * 0.5,
+                               half.extent.origin.y + pad * 0.5,
+                               target.width, target.height);
         CGImageRef hcg = LCWCreateCGImage(half, he, space);
         if (!hcg) return nil;
         UIImage *himg = [UIImage imageWithCGImage:hcg scale:baseImage.scale orientation:UIImageOrientationUp];
@@ -468,6 +485,7 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
     CGFloat maxSigma = kLCWBlurMaxSigmaPt * pxPerPoint;
     CGFloat sigma = MAX(0.0, MIN(1.0, blur)) * maxSigma;
     CGRect baseRect = CGRectMake(0.0, 0.0, basePixels.width, basePixels.height);
+    CGRect outputRect = baseRect;
     CGColorSpaceRef space = CGImageGetColorSpace(baseImage.CGImage);
     CIImage *blurred = nil;
 
@@ -503,17 +521,29 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
         // One exact Lanczos upsample back to base size: the Gaussian has already
         // removed high frequencies, so a single pass matches a multi-step chain
         // while avoiding intermediate full-size renders on every slider frame.
+        // Pad the level first so Lanczos never samples transparent pixels, and
+        // note CILanczosScaleTransform treats inputAspectRatio as an additional
+        // horizontal factor (vertical scale is inputScale).
         CGFloat upX = basePixels.width / MAX(1.0, levelExtent.size.width);
         CGFloat upY = basePixels.height / MAX(1.0, levelExtent.size.height);
+        CGFloat upPad = ceil(3.0 / MAX(1e-4, MIN(upX, upY))) + 2.0;
+        CIImage *paddedCrop = [[cropped imageByClampingToExtent]
+                               imageByCroppingToRect:CGRectInset(levelExtent, -upPad, -upPad)];
+        if (!paddedCrop) return nil;
         CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
-        [scaler setValue:cropped forKey:kCIInputImageKey];
-        [scaler setValue:@(upX) forKey:kCIInputScaleKey];
-        [scaler setValue:@(upY / upX) forKey:kCIInputAspectRatioKey];
-        blurred = [[scaler outputImage] imageByCroppingToRect:baseRect];
+        [scaler setValue:paddedCrop forKey:kCIInputImageKey];
+        [scaler setValue:@(upY) forKey:kCIInputScaleKey];
+        [scaler setValue:@(upX / upY) forKey:kCIInputAspectRatioKey];
+        CIImage *scaled = [scaler outputImage];
+        if (!scaled) return nil;
+        outputRect = CGRectMake(scaled.extent.origin.x + upPad * upX,
+                                scaled.extent.origin.y + upPad * upY,
+                                basePixels.width, basePixels.height);
+        blurred = scaled;
     }
     if (!blurred) return nil;
 
-    CGImageRef cg = LCWCreateCGImage(blurred, baseRect, space);
+    CGImageRef cg = LCWCreateCGImage(blurred, outputRect, space);
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
     CGImageRelease(cg);
