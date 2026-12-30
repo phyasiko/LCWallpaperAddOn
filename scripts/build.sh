@@ -17,7 +17,7 @@ OUTPUT="$PROJECT_DIR/build/${NAME}.dylib"
 xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$SDK_PATH" \
   -dynamiclib -fobjc-arc -fblocks -O2 -Wall -Wextra \
   -Wno-unused-parameter -Wno-deprecated-declarations \
-  -framework Foundation -framework UIKit -framework PhotosUI -framework QuartzCore -framework CoreGraphics \
+  -framework Foundation -framework UIKit -framework PhotosUI -framework QuartzCore -framework CoreGraphics -framework CoreImage \
   -install_name "@rpath/${NAME}.dylib" \
   Sources/LCWallpaperAddOn.m -o "$OUTPUT"
 

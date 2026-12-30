@@ -12,6 +12,7 @@
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
+#import <CoreImage/CoreImage.h>
 #import <objc/runtime.h>
 #import <math.h>
 #import <string.h>
@@ -84,11 +85,13 @@ static void LCWNotifyChanged(void) {
 static UIImage *gLCWWallpaperImage = nil;
 static NSDate *gLCWWallpaperMTime = nil;
 static unsigned long long gLCWWallpaperSize = 0;
+static void LCWBlurCacheClear(void);
 
 static void LCWWallpaperImageInvalidate(void) {
     gLCWWallpaperImage = nil;
     gLCWWallpaperMTime = nil;
     gLCWWallpaperSize = 0;
+    LCWBlurCacheClear();
 }
 
 static UIImage *LCWWallpaperImage(void) {
@@ -115,103 +118,149 @@ static UIImage *LCWWallpaperImage(void) {
     return img;
 }
 
-// UIKit exposes only fixed UIBlurEffect styles, and Apple warns against setting
-// alpha < 1 on UIVisualEffectView. A paused UIViewPropertyAnimator scrubbing
-// nil -> UIBlurEffect (iOS 10+ public API) gives continuous 0..1 intensity with
-// one blur pass, no private APIs, and correct offscreen compositing.
-@interface LCWBlurController : NSObject
-@property(nonatomic, weak, readonly) UIVisualEffectView *view;
-@property(nonatomic, assign) CGFloat intensity;
-- (instancetype)initWithView:(UIVisualEffectView *)view;
-- (void)sync;
-@end
+// The wallpaper is a static image behind the app grid, so blur is rendered
+// directly into a derived UIImage with Core Image (native, public API). Both
+// the home screen and the settings preview display the exact same blurred
+// image, avoiding UIVisualEffectView's host-dependent effect settling on
+// UICollectionView.backgroundView (where a paused animator can be committed to
+// full blur regardless of fractionComplete).
+static const CGFloat kLCWBlurDownscale = 0.35;
+static const CGFloat kLCWBlurMaxRadius = 26.0; // points on the full-size image
+static const NSUInteger kLCWBlurCacheLimit = 16;
 
-@implementation LCWBlurController {
-    UIViewPropertyAnimator *_animator;
+static dispatch_queue_t LCWBlurQueue(void) {
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("LCWallpaper.blur", DISPATCH_QUEUE_SERIAL); });
+    return q;
 }
 
-- (instancetype)initWithView:(UIVisualEffectView *)view {
-    if ((self = [super init])) {
-        _view = view;
-        [NSNotificationCenter.defaultCenter addObserver:self
-                                               selector:@selector(lcwHandleForeground)
-                                                   name:UIApplicationWillEnterForegroundNotification
-                                                 object:nil];
-    }
-    return self;
+static CIContext *LCWBlurCIContext(void) {
+    static CIContext *ctx = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:nil]; });
+    return ctx;
 }
 
-- (void)dealloc {
-    [_animator stopAnimation:YES];
-    [NSNotificationCenter.defaultCenter removeObserver:self];
+static NSMutableDictionary<NSString *, UIImage *> *gLCWBlurCache = nil;
+static NSMutableArray<NSString *> *gLCWBlurCacheOrder = nil;
+
+static id LCWBlurLock(void) {
+    static id lock = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [NSObject new]; });
+    return lock;
 }
 
-- (void)setIntensity:(CGFloat)intensity {
-    CGFloat v = MAX(0.0, MIN(1.0, intensity));
-    if (fabs(_intensity - v) < 0.001) return;
-    _intensity = v;
-    [self lcwApply];
-}
-
-- (void)lcwHandleForeground {
-    // CoreAnimation can settle a leftover effect animation while backgrounded.
-    if (_intensity > 0.001) [self sync];
-}
-
-- (void)sync {
-    UIVisualEffectView *v = self.view;
-    if (!v) return;
-    if (_intensity <= 0.001) {
-        [_animator stopAnimation:YES];
-        _animator = nil;
-        v.effect = nil;
-        return;
-    }
-    [self lcwRebuildAnimator];
-    _animator.fractionComplete = _intensity;
-}
-
-- (void)lcwApply {
-    UIVisualEffectView *v = self.view;
-    if (!v) return;
-    if (_intensity <= 0.001) {
-        [_animator stopAnimation:YES];
-        _animator = nil;
-        v.effect = nil;
-        return;
-    }
-    if (!_animator || _animator.state == UIViewAnimatingStateStopped) {
-        [self lcwRebuildAnimator];
-    }
-    _animator.fractionComplete = _intensity;
-}
-
-- (void)lcwRebuildAnimator {
-    [_animator stopAnimation:YES];
-    _animator = nil;
-    UIVisualEffectView *v = self.view;
-    if (!v) return;
-    v.effect = nil;
-    static UIBlurEffect *target = nil;
+static void LCWBlurCacheInit(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        target = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        gLCWBlurCache = [NSMutableDictionary dictionary];
+        gLCWBlurCacheOrder = [NSMutableArray array];
     });
-    __weak UIVisualEffectView *weakView = v;
-    UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:1.0
-                                                                                 curve:UIViewAnimationCurveLinear
-                                                                            animations:^{
-        weakView.effect = target;
-    }];
-    animator.pausesOnCompletion = YES;
-    // Setting fractionComplete on an inactive animator implicitly starts it, so
-    // it would run to full blur on its own and ignore slider direction. Start
-    // and immediately pause it so fractionComplete scrubs deterministically.
-    [animator startAnimation];
-    [animator pauseAnimation];
-    _animator = animator;
 }
-@end
+
+static void LCWBlurCacheClear(void) {
+    @synchronized(LCWBlurLock()) {
+        LCWBlurCacheInit();
+        [gLCWBlurCache removeAllObjects];
+        [gLCWBlurCacheOrder removeAllObjects];
+    }
+}
+
+static UIImage *LCWBlurCacheGet(NSString *key) {
+    @synchronized(LCWBlurLock()) {
+        LCWBlurCacheInit();
+        return gLCWBlurCache[key];
+    }
+}
+
+static void LCWBlurCachePut(NSString *key, UIImage *image) {
+    if (!image) return;
+    @synchronized(LCWBlurLock()) {
+        LCWBlurCacheInit();
+        if (gLCWBlurCache[key]) return;
+        if (gLCWBlurCache.count >= kLCWBlurCacheLimit && gLCWBlurCacheOrder.count > 0) {
+            NSString *oldest = gLCWBlurCacheOrder.firstObject;
+            [gLCWBlurCacheOrder removeObjectAtIndex:0];
+            [gLCWBlurCache removeObjectForKey:oldest];
+        }
+        gLCWBlurCache[key] = image;
+        [gLCWBlurCacheOrder addObject:key];
+    }
+}
+
+static NSString *LCWBlurKey(UIImage *image, CGFloat blur) {
+    return [NSString stringWithFormat:@"%p-%ld", image, (long)lround(blur * 100.0)];
+}
+
+static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur) {
+    if (!source || blur <= 0.001) return nil;
+    NSString *key = LCWBlurKey(source, blur);
+    UIImage *hit = LCWBlurCacheGet(key);
+    if (hit) return hit;
+
+    // Downscale through UIKit first so UIImage.imageOrientation (EXIF) is
+    // respected; blurring hides the resolution loss and keeps dragging fast.
+    CGSize small = CGSizeMake(MAX(1.0, floor(source.size.width * kLCWBlurDownscale)),
+                              MAX(1.0, floor(source.size.height * kLCWBlurDownscale)));
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = YES;
+    UIImage *smallImage = [[[UIGraphicsImageRenderer alloc] initWithSize:small format:fmt]
+                           imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [source drawInRect:CGRectMake(0, 0, small.width, small.height)];
+    }];
+    CIImage *input = [[CIImage alloc] initWithCGImage:smallImage.CGImage];
+    CGFloat radius = MAX(0.0, MIN(1.0, blur)) * kLCWBlurMaxRadius * kLCWBlurDownscale;
+    CIImage *blurred = [[input imageByClampingToExtent]
+                        imageByApplyingFilter:@"CIGaussianBlur"
+                        withInputParameters:@{ kCIInputRadiusKey: @(radius) }];
+    CGRect extent = input.extent;
+    CGImageRef cg = [LCWBlurCIContext() createCGImage:blurred fromRect:extent];
+    if (!cg) return nil;
+    UIImage *out = [UIImage imageWithCGImage:cg scale:source.scale orientation:UIImageOrientationUp];
+    CGImageRelease(cg);
+    LCWBlurCachePut(key, out);
+    return out;
+}
+
+static const char kLCWBlurTokenKey;
+static volatile NSUInteger gLCWBlurRequestSeq = 0;
+
+// Main thread only. Instant on cache hit; otherwise render on a serial queue
+// and discard stale completions so the latest slider value always wins.
+static void LCWSetBlurredImage(UIImageView *view, UIImage *source, CGFloat blur) {
+    CGFloat v = MAX(0.0, MIN(1.0, blur));
+    if (!source || v <= 0.001) {
+        objc_setAssociatedObject(view, &kLCWBlurTokenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        view.image = nil;
+        view.hidden = YES;
+        return;
+    }
+    view.hidden = NO;
+    NSString *key = LCWBlurKey(source, v);
+    UIImage *cached = LCWBlurCacheGet(key);
+    if (cached) {
+        objc_setAssociatedObject(view, &kLCWBlurTokenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (view.image != cached) view.image = cached;
+        return;
+    }
+    NSUInteger token = [objc_getAssociatedObject(view, &kLCWBlurTokenKey) unsignedIntegerValue] + 1;
+    objc_setAssociatedObject(view, &kLCWBlurTokenKey, @(token), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSUInteger seq = ++gLCWBlurRequestSeq;
+    __weak UIImageView *weakView = view;
+    dispatch_async(LCWBlurQueue(), ^{
+        // Skip obsolete slider positions instead of building a backlog.
+        if (seq != gLCWBlurRequestSeq) return;
+        UIImage *out = LCWRenderBlurredImage(source, v);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIImageView *strongView = weakView;
+            if (!strongView) return;
+            if ([objc_getAssociatedObject(strongView, &kLCWBlurTokenKey) unsignedIntegerValue] != token) return;
+            if (strongView.image != out) strongView.image = out;
+        });
+    });
+}
 
 static NSString *LCWLoc(NSString *zhHans, NSString *zhHant, NSString *en) {
     NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"";
@@ -237,8 +286,7 @@ static const char kLCWWallpaperKey;
 @interface LCWallpaperView : UIView
 @property(nonatomic, weak) UICollectionView *collectionView;
 @property(nonatomic, strong) UIImageView *imageView;
-@property(nonatomic, strong) UIVisualEffectView *blurView;
-@property(nonatomic, strong) LCWBlurController *blurController;
+@property(nonatomic, strong) UIImageView *blurImageView;
 @property(nonatomic, strong) UIView *dimView;
 @property(nonatomic, assign) NSInteger appliedRevision;
 - (void)reload;
@@ -261,12 +309,12 @@ static const char kLCWWallpaperKey;
         _imageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [self addSubview:_imageView];
 
-        _blurView = [[UIVisualEffectView alloc] initWithEffect:nil];
-        _blurView.frame = self.bounds;
-        _blurView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        _blurView.userInteractionEnabled = NO;
-        [self addSubview:_blurView];
-        _blurController = [[LCWBlurController alloc] initWithView:_blurView];
+        _blurImageView = [[UIImageView alloc] initWithFrame:self.bounds];
+        _blurImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _blurImageView.clipsToBounds = YES;
+        _blurImageView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _blurImageView.hidden = YES;
+        [self addSubview:_blurImageView];
 
         _dimView = [[UIView alloc] initWithFrame:self.bounds];
         _dimView.backgroundColor = UIColor.blackColor;
@@ -288,9 +336,8 @@ static const char kLCWWallpaperKey;
     UIImage *img = LCWWallpaperImage();
     if (self.imageView.image != img) self.imageView.image = img;
 
-    CGFloat blur = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefBlur, 0.0)));
-    self.blurView.hidden = (blur <= 0.001);
-    self.blurController.intensity = blur;
+    CGFloat blur = LCWNumber(LCWPrefBlur, 0.0);
+    LCWSetBlurredImage(self.blurImageView, img, blur);
 
     CGFloat darken = MAX(0.0, MIN(1.0, LCWNumber(LCWPrefDarken, 0.0)));
     self.dimView.alpha = darken;
@@ -305,13 +352,8 @@ static const char kLCWWallpaperKey;
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.imageView.frame = self.bounds;
-    self.blurView.frame = self.bounds;
+    self.blurImageView.frame = self.bounds;
     self.dimView.frame = self.bounds;
-}
-
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self.blurController sync];
 }
 
 - (void)dealloc {
@@ -851,8 +893,7 @@ static const CGFloat kLCWPreviewRing = 4.0;
 @interface LCWPreviewCell : UITableViewCell
 @property(nonatomic, strong) UIView *previewFrame;
 @property(nonatomic, strong) UIImageView *wallpaperView;
-@property(nonatomic, strong) UIVisualEffectView *blurOverlay;
-@property(nonatomic, strong) LCWBlurController *blurController;
+@property(nonatomic, strong) UIImageView *blurImageView;
 @property(nonatomic, strong) UIView *dimOverlay;
 @property(nonatomic, strong) NSLayoutConstraint *frameWidth;
 @property(nonatomic, strong) NSLayoutConstraint *frameHeight;
@@ -888,11 +929,12 @@ static const CGFloat kLCWPreviewRing = 4.0;
         _wallpaperView.backgroundColor = UIColor.clearColor;
         [_previewFrame addSubview:_wallpaperView];
 
-        _blurOverlay = [[UIVisualEffectView alloc] initWithEffect:nil];
-        _blurOverlay.translatesAutoresizingMaskIntoConstraints = NO;
-        _blurOverlay.userInteractionEnabled = NO;
-        [_wallpaperView addSubview:_blurOverlay];
-        _blurController = [[LCWBlurController alloc] initWithView:_blurOverlay];
+        _blurImageView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        _blurImageView.translatesAutoresizingMaskIntoConstraints = NO;
+        _blurImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _blurImageView.clipsToBounds = YES;
+        _blurImageView.hidden = YES;
+        [_wallpaperView addSubview:_blurImageView];
 
         _dimOverlay = [[UIView alloc] initWithFrame:CGRectZero];
         _dimOverlay.translatesAutoresizingMaskIntoConstraints = NO;
@@ -914,10 +956,10 @@ static const CGFloat kLCWPreviewRing = 4.0;
             [_wallpaperView.centerYAnchor constraintEqualToAnchor:_previewFrame.centerYAnchor],
             _previewWidth,
             _previewHeight,
-            [_blurOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
-            [_blurOverlay.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
-            [_blurOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
-            [_blurOverlay.bottomAnchor constraintEqualToAnchor:_wallpaperView.bottomAnchor],
+            [_blurImageView.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
+            [_blurImageView.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
+            [_blurImageView.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
+            [_blurImageView.bottomAnchor constraintEqualToAnchor:_wallpaperView.bottomAnchor],
             [_dimOverlay.leadingAnchor constraintEqualToAnchor:_wallpaperView.leadingAnchor],
             [_dimOverlay.trailingAnchor constraintEqualToAnchor:_wallpaperView.trailingAnchor],
             [_dimOverlay.topAnchor constraintEqualToAnchor:_wallpaperView.topAnchor],
@@ -957,14 +999,8 @@ static const CGFloat kLCWPreviewRing = 4.0;
     [self updateAspectRatio];
 }
 
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (self.window) [self.blurController sync];
-}
-
 - (void)applyBlur:(CGFloat)blur darken:(CGFloat)darken {
-    self.blurOverlay.hidden = (blur <= 0.001);
-    self.blurController.intensity = blur;
+    LCWSetBlurredImage(self.blurImageView, self.wallpaperView.image, blur);
     self.dimOverlay.alpha = darken;
     self.dimOverlay.hidden = (darken <= 0.001);
 }
