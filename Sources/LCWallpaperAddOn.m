@@ -118,6 +118,38 @@ static UIImage *LCWWallpaperImage(void) {
     return img;
 }
 
+// Weak reference to the surface that actually displays the wallpaper, used by
+// the settings preview to match the real home-window aspect ratio (iPad rotation
+// and Split View change it dynamically) and to calibrate blur in screen points.
+static __weak UICollectionView *gLCWAppGridCollection = nil;
+
+static UIWindow *LCWForegroundKeyWindow(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class] ||
+            scene.activationState != UISceneActivationStateForegroundActive) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (ws.keyWindow) return ws.keyWindow;
+        for (UIWindow *candidate in ws.windows) {
+            if (candidate.isKeyWindow) return candidate;
+        }
+    }
+    return nil;
+}
+
+static CGSize LCWBlurReferenceViewport(void) {
+    UICollectionView *cv = gLCWAppGridCollection;
+    if (cv) {
+        CGRect b = cv.bounds;
+        if (b.size.width > 1.0 && b.size.height > 1.0) return b.size;
+    }
+    UIWindow *win = LCWForegroundKeyWindow();
+    if (win) {
+        CGRect b = win.bounds;
+        if (b.size.width > 1.0 && b.size.height > 1.0) return b.size;
+    }
+    return UIScreen.mainScreen.bounds.size;
+}
+
 // The wallpaper is a static image behind the app grid, so blur is rendered
 // directly into a derived UIImage with Core Image (native, public API). Both
 // the home screen and the settings preview display the exact same blurred
@@ -125,7 +157,11 @@ static UIImage *LCWWallpaperImage(void) {
 // UICollectionView.backgroundView (where a paused animator can be committed to
 // full blur regardless of fractionComplete).
 static const CGFloat kLCWBlurDownscale = 0.35;
-static const CGFloat kLCWBlurMaxRadius = 26.0; // points on the full-size image
+// 100% = 30 pt Gaussian sigma on the home screen, matching the strong end of
+// Apple's system material / UIImage+ImageEffects blur (20-30 pt). Expressed in
+// screen points so the intensity is identical on any wallpaper resolution,
+// device, rotation or iPad Split View.
+static const CGFloat kLCWBlurMaxSigmaPt = 30.0;
 static const NSUInteger kLCWBlurCacheLimit = 3;
 
 static dispatch_queue_t LCWBlurQueue(void) {
@@ -345,12 +381,17 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, NSUInteger 
     if (!input) return nil;
     CGRect extent = input.extent;
 
+    // Express blur in screen points, then convert to base-image pixels. This
+    // keeps 100% equally strong regardless of source resolution, device scale,
+    // rotation or iPad Split View, and matches Apple's system-material range.
+    CGSize viewport = LCWBlurReferenceViewport();
+    CGFloat pxPerPoint = MAX(extent.size.width / MAX(1.0, viewport.width),
+                             extent.size.height / MAX(1.0, viewport.height));
+    CGFloat sigma = MAX(0.0, MIN(1.0, blur)) * kLCWBlurMaxSigmaPt * pxPerPoint;
     // Clamp edge pixels so the Gaussian kernel never samples transparent black
     // beyond the border; crop back to the exact extent after blurring.
-    CGFloat radius = MAX(0.0, MIN(1.0, blur)) * kLCWBlurMaxRadius * kLCWBlurDownscale;
     CIImage *blurred = [[input imageByClampingToExtent]
-                        imageByApplyingFilter:@"CIGaussianBlur"
-                        withInputParameters:@{ kCIInputRadiusKey: @(radius) }];
+                        imageByApplyingGaussianBlurWithSigma:sigma];
     CGImageRef cg = LCWCreateCGImage(blurred, extent, CGImageGetColorSpace(baseImage.CGImage));
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
@@ -587,24 +628,6 @@ static BOOL LCWHasClassSuffix(id obj, const char *suffix, size_t slen) {
 static BOOL LCWIsAppGridObject(id obj) {
     static const char suffix[] = "LCAppGrid";
     return LCWHasClassSuffix(obj, suffix, sizeof(suffix) - 1);
-}
-
-// Weak reference to the surface that actually displays the wallpaper, used by the
-// settings preview to match the real home-window aspect ratio (iPad rotation and
-// Split View change it dynamically).
-static __weak UICollectionView *gLCWAppGridCollection = nil;
-
-static UIWindow *LCWForegroundKeyWindow(void) {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class] ||
-            scene.activationState != UISceneActivationStateForegroundActive) continue;
-        UIWindowScene *ws = (UIWindowScene *)scene;
-        if (ws.keyWindow) return ws.keyWindow;
-        for (UIWindow *candidate in ws.windows) {
-            if (candidate.isKeyWindow) return candidate;
-        }
-    }
-    return nil;
 }
 
 static CGFloat LCWPreviewAspectRatioForWindow(UIWindow *window) {
