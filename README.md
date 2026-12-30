@@ -1,1 +1,85 @@
-PGRpdiBhbGlnbj0iY2VudGVyIj4NCg0KIyBMQ1dhbGxwYXBlckFkZE9uDQoNCuS4uiBMaXZlQ29udGFpbmVyIOS4u+Wxj+W5leaPkOS+m+WOn+eUn+i0qOaEn+eahOWbuuWumuWjgee6uA0KDQpbIVtSZWxlYXNlXShodHRwczovL2ltZy5zaGllbGRzLmlvL2dpdGh1Yi92L3JlbGVhc2UvcGh5YXNpa28vTENXYWxscGFwZXJBZGRPbj9zdHlsZT1mbGF0LXNxdWFyZSZsYWJlbD1yZWxlYXNlJmNvbG9yPTBBODRGRildKGh0dHBzOi8vZ2l0aHViLmNvbS9waHlhc2lrby9MQ1dhbGxwYXBlckFkZE9uL3JlbGVhc2VzL2xhdGVzdCkNCiFbUGxhdGZvcm1dKGh0dHBzOi8vaW1nLnNoaWVsZHMuaW8vYmFkZ2UvaU9TLTE1LjAlMkItYmxhY2s/c3R5bGU9ZmxhdC1zcXVhcmUmbG9nbz1hcHBsZSZsb2dvQ29sb3I9d2hpdGUpDQohW0FyY2hdKGh0dHBzOi8vaW1nLnNoaWVsZHMuaW8vYmFkZ2UvYXJjaC1hcm02NC01NTU1NTU/c3R5bGU9ZmxhdC1zcXVhcmUpDQohW0hvc3RdKGh0dHBzOi8vaW1nLnNoaWVsZHMuaW8vYmFkZ2UvTGl2ZUNvbnRhaW5lci1uaWdodGx5LTM0Qzc1OT9zdHlsZT1mbGF0LXNxdWFyZSkNClshW0Rvd25sb2Fkc10oaHR0cHM6Ly9pbWcuc2hpZWxkcy5pby9naXRodWIvZG93bmxvYWRzL3BoeWFzaWtvL0xDV2FsbHBhcGVyQWRkT24vdG90YWw/c3R5bGU9ZmxhdC1zcXVhcmUmbGFiZWw9ZG93bmxvYWRzJmNvbG9yPThFOEU5MyldKGh0dHBzOi8vZ2l0aHViLmNvbS9waHlhc2lrby9MQ1dhbGxwYXBlckFkZE9uL3JlbGVhc2VzKQ0KDQo8L2Rpdj4NCg0KIyMg566A5LuLDQoNCkxDV2FsbHBhcGVyQWRkT24g5piv5LiA5LiqIExpdmVDb250YWluZXIg5qih5Z2X77yIZHlsaWLvvInvvIzkuLogQXBwcyDkuLvlsY/luZXmt7vliqDkuIDlvKDlm7rlrprnmoTog4zmma/lo4HnurjvvIzlubbmj5DkvpvmqKHns4rjgIHlj5jmmpfkuKTpobnov57nu63lj6/osIPmlYjmnpzvvIzorqnlm77moIfkuI7mloflrZflnKjku7vmhI/lo4HnurjkuIrkv53mjIHmuIXmmbDlj6/or7vjgIINCg0KIyMg5qC45b+D5LyY5Yq/DQoNCi0gKirljp/nlJ/op4LmhJ8qKu+8muWjgee6uOaMguWcqOe9keagvOWuueWZqOiDjOaZr+Wxgu+8jOWbuuWumuS6juWbvuagh+S4i+aWue+8jOa7muWKqOaXtuS4jei3n+maj+S9jeenu++8jOS4juezu+e7n+S4u+Wxj+iDjOaZr+eahOinguaEn+S4gOiHtOOAgg0KLSAqKuWUr+S4gOWFpeWPoyoq77ya6K6+572u6aG55rOo5YWlIGDorr7nva4g4oaSIOWkluingmAg5Yy65Z2X77yM5rK/55So57O757uf5YiX6KGo5qC35byP77yM5LiN5Zyo44CM5o+S5Lu2566h55CG44CN6YeN5aSN5Ye6546w44CCDQotICoq57uG6IqC5Yiw5L2NKirvvJroh6rliqjpmpDol4/kuLvlsY/mu5rliqjmnaHkuI7lupXpg6ggQXBwIOiuoeaVsO+8jOeVjOmdouS/neaMgeW5suWHgO+8m+S/ruWkjeWbvuagh+aLluaLveiQveS9jeaXtueahOm7keiJsuaWueahhuOAgg0KLSAqKuWunuaXtuWPr+iwgyoq77ya5qih57OK5LiO5Y+Y5pqX5pSv5oyBIDDigJMxMDAlIOaXoOe6p+iwg+iKguW5tuWunuaXtumihOiniO+8m+aooeeziumHh+eUqOe6v+aAp+WFiemrmOaWr+WNt+enr+S4juacieeVjOe8k+WtmO+8jOeUu+i0qOe7huiFu+S4lOS9juW8gOmUgOOAgg0KLSAqKui9u+mHj+aXoOaEnyoq77ya5L2/55So57O757ufIFBIUGlja2VyIOmAieWbvu+8jOaXoOmcgOebuOWGjOadg+mZkO+8m+WbvueJh+S4juWBj+WlveeLrOeri+WtmOWCqO+8jOS4jeaUueWKqOWuv+S4u+a6kOeggeOAgg0KLSAqKueos+WumuWPr+aOpyoq77ya6L+b56iL57qn6Ziy6YeN5aSN5Yqg6L2944CB5aOB57q46Kej56CB57yT5a2Y44CB5ZCO5Y+w57yW56CB5YaZ55uY77yM6YG/5YWN5Li757q/56iL5Y2h6aG/5LiOIEhvb2sg6YeN5aSN6ZO+5o6l44CCDQoNCiMjIOWuieijhQ0KDQoxLiDku44gW1JlbGVhc2VzXShodHRwczovL2dpdGh1Yi5jb20vcGh5YXNpa28vTENXYWxscGFwZXJBZGRPbi9yZWxlYXNlcy9sYXRlc3QpIOS4i+i9vSBgTENXYWxscGFwZXJBZGRPbi5keWxpYmANCjIuIOaUvuWFpSBMaXZlQ29udGFpbmVyIOeahCBgRG9jdW1lbnRzL1R3ZWFrcy9VSUFkZE9ucy9gIOebruW9lQ0KMy4g6YeN5ZCvIExpdmVDb250YWluZXINCjQuIOaJk+W8gCBg6K6+572uIOKGkiDlpJbop4Jg77yM5Zyo5bqV6YOo6L+b5YWl44CM5Li75bGP5bmV5aOB57q444CNDQoNCiMjIOS9v+eUqA0KDQp8IOWKn+iDvSB8IOivtOaYjiB8DQp8IC0tLSB8IC0tLSB8DQp8IOWQr+eUqOS4u+Wxj+W5leWjgee6uCB8IOaAu+W8gOWFs++8jOWFs+mXreWQjuaBouWkjeezu+e7n+m7mOiupOiDjOaZryB8DQp8IOmAieaLqSAvIOabtOaNouWjgee6uCB8IOS7juezu+e7n+ebuOWGjOmAieWbvu+8iFBIUGlja2Vy77yM5peg6ZyA55u45YaM5p2D6ZmQ77yJIHwNCnwg56e76Zmk5aOB57q4IHwg5Yig6Zmk5bey6YCJ5Zu+54mH5bm25YWz6Zet5byA5YWzIHwNCnwg5qih57OKIC8g5Y+Y5pqXIHwgMOKAkzEwMCUg6L+e57ut6LCD6IqC77yM5a6e5pe26aKE6KeI5bm25L2c55So5LqO5Li75bGPIHwNCg0KPGRldGFpbHM+DQo8c3VtbWFyeT7mlbDmja7kuI7phY3nva48L3N1bW1hcnk+DQoNCi0g5YGP5aW95a2Y5YKo77yIYE5TVXNlckRlZmF1bHRzYO+8ie+8mmBMQ1dhbGxwYXBlci5lbmFibGVkYOOAgWBMQ1dhbGxwYXBlci5ibHVyYOOAgWBMQ1dhbGxwYXBlci5kYXJrZW5gDQotIOWjgee6uOaWh+S7tu+8mmBBcHBsaWNhdGlvbiBTdXBwb3J0L0xDV2FsbHBhcGVyL3dhbGxwYXBlci5qcGdgDQotIOaJgOacieaVsOaNruS/neWtmOWcqOW6lOeUqOaymeebkuWGhQ0KDQo8L2RldGFpbHM+DQoNCiMjIOWFvOWuueaApw0KDQp8IOmhueebriB8IOimgeaxgiB8DQp8IC0tLSB8IC0tLSB8DQp8IOezu+e7nyB8IGlPUyAxNS4wIOWPiuS7peS4iiB8DQp8IOaetuaehCB8IGFybTY0IHwNCnwg5a6/5Li7IHwgTGl2ZUNvbnRhaW5lciBuaWdodGx577yI5Y6f55Sf572R5qC8IEFwcHMg5Li75bGP77yJIHwNCnwg5a6J6KOF5b2i5oCBIHwgVUkgQWRkT24g5qih5Z2X77yIYERvY3VtZW50cy9Ud2Vha3MvVUlBZGRPbnMvYO+8iSB8DQoNCiMjIOaehOW7ug0KDQrnlLEgR2l0SHViIEFjdGlvbnMg5ZyoIG1hY09TIHJ1bm5lciDkuIrmiafooYzvvIzkuqfnianpmo8gUmVsZWFzZSDlj5HluIPvvJoNCg0KYGBgYmFzaA0KYmFzaCBzY3JpcHRzL2J1aWxkLnNoDQpgYGANCg0K5Lqn54mp5Li6IGBkaXN0L0xDV2FsbHBhcGVyQWRkT24uZHlsaWJg77yIYXJtNjTvvIxpT1MgMTUr77yMYWQtaG9jIOetvuWQje+8ieOAgueJiOacrOWPt+e7tOaKpOWcqCBgVkVSU0lPTmDvvIhgTUFKT1IuTUlOT1IuUEFUQ0hg77yM5q+P5qyh5p6E5bu66Ieq5YqoICswLjAuMe+8ie+8jENJIOS7pSBgTENXYWxscGFwZXJBZGRPbi1WPFZFUlNJT04+YCDlkb3lkI3ni6znq4sgUmVsZWFzZSDlubblm57lhpnkuIvkuIDniYjmnKzlj7fjgIINCg0KQ0kg5Li65Y2V5L2c5LiaIEludGVsIHJ1bm5lcu+8iOm7mOiupCBgbWFjb3MtMjYtaW50ZWxgIOS6pOWPiee8luivkeWbuuWumui+k+WHuiBhcm02NO+8m+mcgOimgeaXpyBYY29kZSDml7blnKggQWN0aW9ucyDmiYvliqggYFJ1biB3b3JrZmxvd2Ag5pS56YCJIGBtYWNvcy0xNS1pbnRlbGDvvInvvIzlubbmoKHpqozmnrbmnoTjgIFhZC1ob2Mg562+5ZCN44CBYFNIQTI1NlNVTVMudHh0YCDkuI7lronoo4XmoIforrDjgIINCg0KIyMg54mI5pysDQoNCnwg54mI5pysIHwg6K+05piOIHwNCnwgLS0tIHwgLS0tIHwNCnwgKipMQ1dhbGxwYXBlckFkZE9uLVYxLjMuMCoqIHwg57q/5oCn5YWJ5rWu54K56auY5pav5LiOIExhbmN6b3Mg5Z+65bqV57yT5a2Y44CB5Y2V5Lu75Yqh5ZCI5bm26LCD5bqm77yM54uC5ouW5pu06Lef5omL5LiU5L2O5byA6ZSAIHwNCnwgTENXYWxscGFwZXJBZGRPbi1WMS4yIHwg5Li75bGP5LiO6aKE6KeI57uf5LiA6L+e57ut6auY5pav5qih57OK77yM5L+u5aSN5Li75bGP5qih57OK5ruh5qGj6Zeu6aKYIHwNCnwgTENXYWxscGFwZXJBZGRPbi1WMC4xLjAgfiBWMS4wLjEgfCDljoblj7LniYjmnKzvvIzku4XkvZznlZnlrZggfA0KDQojIyDms6jmhI8NCg0KLSDkuqfniankuLogYWQtaG9jIOetvuWQje+8jOWIhuWPkeWIsOWFtuS7luiuvuWkh+WJjeivt+aMiemcgOmHjeetvuOAgg0KLSDmqKHlnZfkvp3otZYgTGl2ZUNvbnRhaW5lciDnmoTkuLvlsY/lrp7njrDvvIzlrr/kuLvlpKfluYXmlLnliqjlkI7lj6/og73pnIDopoHpgILphY3jgIINCg==
+<div align="center">
+
+# LCWallpaperAddOn
+
+为 LiveContainer 主屏幕提供原生质感的固定壁纸
+
+[![Release](https://img.shields.io/github/v/release/phyasiko/LCWallpaperAddOn?style=flat-square&label=release&color=0A84FF)](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest)
+![Platform](https://img.shields.io/badge/iOS-15.0%2B-black?style=flat-square&logo=apple&logoColor=white)
+![Arch](https://img.shields.io/badge/arch-arm64-555555?style=flat-square)
+![Host](https://img.shields.io/badge/LiveContainer-nightly-34C759?style=flat-square)
+[![Downloads](https://img.shields.io/github/downloads/phyasiko/LCWallpaperAddOn/total?style=flat-square&label=downloads&color=8E8E93)](https://github.com/phyasiko/LCWallpaperAddOn/releases)
+
+</div>
+
+## 简介
+
+LCWallpaperAddOn 是一个 LiveContainer 模块（dylib），为 Apps 主屏幕添加一张固定的背景壁纸，并提供模糊、变暗两项连续可调效果，让图标与文字在任意壁纸上保持清晰可读。
+
+## 核心优势
+
+- **原生观感**：壁纸挂在网格容器背景层，固定于图标下方，滚动时不跟随位移，与系统主屏背景的观感一致。
+- **唯一入口**：设置项注入 `设置 → 外观` 区块，沿用系统列表样式，不在「插件管理」重复出现。
+- **细节到位**：自动隐藏主屏滚动条与底部 App 计数，界面保持干净；修复图标拖拽落位时的黑色方框。
+- **实时可调**：模糊与变暗支持 0–100% 无级调节并实时预览；模糊采用线性光高斯卷积与有界缓存，画质细腻且低开销。
+- **轻量无感**：使用系统 PHPicker 选图，无需相册权限；图片与偏好独立存储，不改动宿主源码。
+- **稳定可控**：进程级防重复加载、壁纸解码缓存、后台编码写盘，避免主线程卡顿与 Hook 重复链接。
+
+## 安装
+
+1. 从 [Releases](https://github.com/phyasiko/LCWallpaperAddOn/releases/latest) 下载 `LCWallpaperAddOn.dylib`
+2. 放入 LiveContainer 的 `Documents/Tweaks/UIAddOns/` 目录
+3. 重启 LiveContainer
+4. 打开 `设置 → 外观`，在底部进入「主屏幕壁纸」
+
+## 使用
+
+| 功能 | 说明 |
+| --- | --- |
+| 启用主屏幕壁纸 | 总开关，关闭后恢复系统默认背景 |
+| 选择 / 更换壁纸 | 从系统相册选图（PHPicker，无需相册权限） |
+| 移除壁纸 | 删除已选图片并关闭开关 |
+| 模糊 / 变暗 | 0–100% 连续调节，实时预览并作用于主屏 |
+
+<details>
+<summary>数据与配置</summary>
+
+- 偏好存储（`NSUserDefaults`）：`LCWallpaper.enabled`、`LCWallpaper.blur`、`LCWallpaper.darken`
+- 壁纸文件：`Application Support/LCWallpaper/wallpaper.jpg`
+- 所有数据保存在应用沙盒内
+
+</details>
+
+## 兼容性
+
+| 项目 | 要求 |
+| --- | --- |
+| 系统 | iOS 15.0 及以上 |
+| 架构 | arm64 |
+| 宿主 | LiveContainer nightly（原生网格 Apps 主屏） |
+| 安装形态 | UI AddOn 模块（`Documents/Tweaks/UIAddOns/`） |
+
+## 构建
+
+由 GitHub Actions 在 macOS runner 上执行，产物随 Release 发布：
+
+```bash
+bash scripts/build.sh
+```
+
+产物为 `dist/LCWallpaperAddOn.dylib`（arm64，iOS 15+，ad-hoc 签名）。版本号维护在 `VERSION`（`MAJOR.MINOR.PATCH`，每次构建自动 +0.0.1），CI 以 `LCWallpaperAddOn-V<VERSION>` 命名独立 Release 并回写下一版本号。
+
+CI 为单作业 Intel runner（默认 `macos-26-intel` 交叉编译固定输出 arm64；需要旧 Xcode 时在 Actions 手动 `Run workflow` 改选 `macos-15-intel`），并校验架构、ad-hoc 签名、`SHA256SUMS.txt` 与安装标记。
+
+## 版本
+
+| 版本 | 说明 |
+| --- | --- |
+| **LCWallpaperAddOn-V1.3.0** | 线性光浮点高斯与 Lanczos 基底缓存、单任务合并调度，狂拖更跟手且低开销 |
+| LCWallpaperAddOn-V1.2 | 主屏与预览统一连续高斯模糊，修复主屏模糊满档问题 |
+| LCWallpaperAddOn-V0.1.0 ~ V1.0.1 | 历史版本，仅作留存 |
+
+## 注意
+
+- 产物为 ad-hoc 签名，分发到其他设备前请按需重签。
+- 模块依赖 LiveContainer 的主屏实现，宿主大幅改动后可能需要适配。

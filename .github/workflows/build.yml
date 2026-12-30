@@ -1,1 +1,123 @@
-bmFtZTogYnVpbGQKb246CiAgcHVzaDoKICAgIGJyYW5jaGVzOiBbbWFpbl0KICAgIHBhdGhzLWlnbm9yZToKICAgICAgLSAnKioubWQnCiAgICAgIC0gJy5naXRpZ25vcmUnCiAgd29ya2Zsb3dfZGlzcGF0Y2g6CiAgICBpbnB1dHM6CiAgICAgIHJ1bm5lcjoKICAgICAgICBkZXNjcmlwdGlvbjogJ21hY09TIHJ1bm5lciDmoIfnrb7vvIjpu5jorqQgbWFjb3MtMjYtaW50ZWzvvJvpnIDopoHml6cgWGNvZGUg5pe25Y+v5pS56YCJIG1hY29zLTE1LWludGVs77yJJwogICAgICAgIHJlcXVpcmVkOiBmYWxzZQogICAgICAgIGRlZmF1bHQ6IG1hY29zLTI2LWludGVsCiAgICAgICAgdHlwZTogY2hvaWNlCiAgICAgICAgb3B0aW9uczoKICAgICAgICAgIC0gbWFjb3MtMjYtaW50ZWwKICAgICAgICAgIC0gbWFjb3MtMTUtaW50ZWwKCnBlcm1pc3Npb25zOgogIGNvbnRlbnRzOiB3cml0ZQoKIyDlkIzkuIDliIbmlK/lj6rkv53nlZnkuIDkuKrlnKjpgJTmnoTlu7rvvJrmraPlnKjov5DooYznmoTku7vliqHkuI3kvJrooqvmiZPmlq3vvIzph43lpI3op6blj5Hlj6rkvJrmm7/mjaLmjpLpmJ/kuK3nmoTpgqPkuIDkuKrjgIIKIyDms6jmhI/vvJrmjpLpmJ/mnJ/pl7Tlho3mrKEgZGlzcGF0Y2gg5Lya5Y+W5raI5LiK5LiA5LiqIHBlbmRpbmcg6L+Q6KGM77yM562J5LqO6YeN5paw5o6S6Zif77yb6Kem5Y+R5LiA5qyh5ZCO6K+3562J5b6F6LCD5bqm44CCCmNvbmN1cnJlbmN5OgogIGdyb3VwOiBidWlsZC0ke3sgZ2l0aHViLnJlZiB9fQogIGNhbmNlbC1pbi1wcm9ncmVzczogZmFsc2UKCmpvYnM6CiAgYnVpbGQ6CiAgICBuYW1lOiBidWlsZCAoJHt7IGlucHV0cy5ydW5uZXIgfHwgJ21hY29zLTI2LWludGVsJyB9fSkKICAgICMg5Y2V5L2c5Lia6aG65bqP5omn6KGM77yM6buY6K6kIG1hY09TIDI2IEludGVsIHJ1bm5lciDkuqTlj4nnvJbor5HkuLogYXJtNjTvvIjkuqfnianmnrbmnoTnlLEgYnVpbGQuc2gg5Yaz5a6a77yJ44CCCiAgICAjIOS4jeS9v+eUqCBtYWNPUyBhcm02NCDmoIfnrb7vvIhtYWNvcy0xNSAvIG1hY29zLTI2IC8gbWFjb3MtbGF0ZXN077yJ77ya6K+l5a656YeP5rGg5Zyo6auY5bOw5pyf6ZW/5pyf5o6S6Zif44CCCiAgICAjIOS5n+S4jeWBmuWkmuagh+etvuW5tuihjOaKouWNoO+8muacquaKouWIsCBydW5uZXIg55qE5YWE5byf5L2c5Lia5Lya5LiA55u05YGc55WZ5ZyoIHF1ZXVlZO+8jEFjdGlvbnMg5rKh5pyJ5Y2V5L2c5Lia5Y+W5raI5o6l5Y+j77yMCiAgICAjIOaVtOS4qui/kOihjOaXoOazleaUtuWwvu+8m+eOsOWcqOS9nOS4mue7k+adn+WNs+i/kOihjOe7k+adn++8jOmcgOimgeaXpyBYY29kZSDml7bnlKggd29ya2Zsb3dfZGlzcGF0Y2gg5pS56YCJ5qCH562+44CCCiAgICBydW5zLW9uOiAke3sgaW5wdXRzLnJ1bm5lciB8fCAnbWFjb3MtMjYtaW50ZWwnIH19CiAgICB0aW1lb3V0LW1pbnV0ZXM6IDMwCiAgICBzdGVwczoKICAgICAgLSBuYW1lOiBDaGVja291dAogICAgICAgIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgIyBOZWVkZWQgYnkgdGhlIHZlcnNpb24tYnVtcCBjb21taXQgaW4gUHVibGlzaCBSZWxlYXNlLgogICAgICAgICAgcGVyc2lzdC1jcmVkZW50aWFsczogdHJ1ZQoKICAgICAgLSBuYW1lOiBTaG93IFhjb2RlCiAgICAgICAgcnVuOiB4Y29kZWJ1aWxkIC12ZXJzaW9uICYmIHhjcnVuIC0tc2RrIGlwaG9uZW9zIC0tc2hvdy1zZGstcGF0aAoKICAgICAgLSBuYW1lOiBCdWlsZCBkeWxpYgogICAgICAgIHJ1bjogfAogICAgICAgICAgc2V0IC1ldW8gcGlwZWZhaWwKICAgICAgICAgIGJhc2ggc2NyaXB0cy9idWlsZC5zaCAyPiYxIHwgdGVlIGJ1aWxkLmxvZwoKICAgICAgLSBuYW1lOiBWZXJpZnkKICAgICAgICBydW46IHwKICAgICAgICAgIHNldCAtZXVvIHBpcGVmYWlsCiAgICAgICAgICBmaWxlIGRpc3QvTENXYWxscGFwZXJBZGRPbi5keWxpYgogICAgICAgICAgQVJDSFM9IiQoeGNydW4gbGlwbyAtYXJjaHMgZGlzdC9MQ1dhbGxwYXBlckFkZE9uLmR5bGliKSIKICAgICAgICAgIGVjaG8gImFyY2hzOiAkQVJDSFMiCiAgICAgICAgICB0ZXN0ICIkQVJDSFMiID0gImFybTY0IgogICAgICAgICAgY29kZXNpZ24gLS12ZXJpZnkgLS1zdHJpY3QgLS12ZXJib3NlPTIgZGlzdC9MQ1dhbGxwYXBlckFkZE9uLmR5bGliCiAgICAgICAgICAoIGNkIGRpc3QgJiYgc2hhc3VtIC1hIDI1NiBMQ1dhbGxwYXBlckFkZE9uLmR5bGliID4gU0hBMjU2U1VNUy50eHQgJiYgc2hhc3VtIC1hIDI1NiAtYyBTSEEyNTZTVU1TLnR4dCApCiAgICAgICAgICBncmVwIC1hcSAiTENXYWxscGFwZXJBZGRPbkluc3RhbGxlZE1hcmtlciIgZGlzdC9MQ1dhbGxwYXBlckFkZE9uLmR5bGliCiAgICAgICAgICBlY2hvICJWRVJJRlkgT0s6IGFybTY0LCBhZC1ob2Mgc2lnbmVkLCB2YWxpZCBTSEEyNTZTVU1TLCBoYXMgaW5zdGFsbCBtYXJrZXIiCgogICAgICAtIG5hbWU6IFVwbG9hZCBhcnRpZmFjdAogICAgICAgIHVzZXM6IGFjdGlvbnMvdXBsb2FkLWFydGlmYWN0QHY3CiAgICAgICAgd2l0aDoKICAgICAgICAgIG5hbWU6IExDV2FsbHBhcGVyQWRkT24tZHlsaWIKICAgICAgICAgIHBhdGg6IHwKICAgICAgICAgICAgZGlzdC9MQ1dhbGxwYXBlckFkZE9uLmR5bGliCiAgICAgICAgICAgIGRpc3QvU0hBMjU2U1VNUy50eHQKICAgICAgICAgIGlmLW5vLWZpbGVzLWZvdW5kOiBlcnJvcgoKICAgICAgLSBuYW1lOiBVcGxvYWQgbG9nCiAgICAgICAgaWY6IGFsd2F5cygpCiAgICAgICAgdXNlczogYWN0aW9ucy91cGxvYWQtYXJ0aWZhY3RAdjcKICAgICAgICB3aXRoOgogICAgICAgICAgbmFtZTogYnVpbGQtbG9nCiAgICAgICAgICBwYXRoOiBidWlsZC5sb2cKICAgICAgICAgIGlmLW5vLWZpbGVzLWZvdW5kOiBpZ25vcmUKICAgICAgICAgIHJldGVudGlvbi1kYXlzOiA3CgogICAgICAtIG5hbWU6IFB1Ymxpc2ggUmVsZWFzZQogICAgICAgIGlmOiBzdWNjZXNzKCkgJiYgZ2l0aHViLnJlZiA9PSAncmVmcy9oZWFkcy9tYWluJwogICAgICAgIGVudjoKICAgICAgICAgIEdIX1RPS0VOOiAke3sgc2VjcmV0cy5HSVRIVUJfVE9LRU4gfX0KICAgICAgICAgIFRBUkdFVF9TSEE6ICR7eyBnaXRodWIuc2hhIH19CiAgICAgICAgcnVuOiB8CiAgICAgICAgICBzZXQgLWV1byBwaXBlZmFpbAogICAgICAgICAgVkVSU0lPTj0iJCh0ciAtZCAnIFxyXG4nIDwgVkVSU0lPTikiCiAgICAgICAgICBpZiAhIHByaW50ZiAnJXMnICIkVkVSU0lPTiIgfCBncmVwIC1FcSAnXlswLTldK1wuWzAtOV0rXC5bMC05XSskJzsgdGhlbgogICAgICAgICAgICBlY2hvICJJbnZhbGlkIFZFUlNJT046ICRWRVJTSU9OIChleHBlY3RlZCBNQUpPUi5NSU5PUi5QQVRDSCwgZS5nLiAxLjMuMCkiID4mMgogICAgICAgICAgICBleGl0IDEKICAgICAgICAgIGZpCiAgICAgICAgICBUQUc9IkxDV2FsbHBhcGVyQWRkT24tViR7VkVSU0lPTn0iCiAgICAgICAgICBOT1RFUz0iTGl2ZUNvbnRhaW5lciDkuLvlsY/luZXlo4HnurjmqKHlnZcgViR7VkVSU0lPTn3jgILlronoo4XliLAgRG9jdW1lbnRzL1R3ZWFrcy9VSUFkZE9ucy9MQ1dhbGxwYXBlckFkZE9uLmR5bGliIOWQjumHjeWQryBMaXZlQ29udGFpbmVy44CCIgogICAgICAgICAgUkVMRUFTRV9ESVI9IiR7UlVOTkVSX1RFTVB9LyR7VEFHfSIKICAgICAgICAgIG1rZGlyIC1wICIkUkVMRUFTRV9ESVIiCiAgICAgICAgICBjcCBkaXN0L0xDV2FsbHBhcGVyQWRkT24uZHlsaWIgIiRSRUxFQVNFX0RJUi9MQ1dhbGxwYXBlckFkZE9uLmR5bGliIgogICAgICAgICAgY3AgZGlzdC9TSEEyNTZTVU1TLnR4dCAiJFJFTEVBU0VfRElSL1NIQTI1NlNVTVMudHh0IgogICAgICAgICAgaWYgZ2ggcmVsZWFzZSB2aWV3ICIkVEFHIiA+L2Rldi9udWxsIDI+JjE7IHRoZW4KICAgICAgICAgICAgZ2ggcmVsZWFzZSB1cGxvYWQgIiRUQUciIFwKICAgICAgICAgICAgICAiJFJFTEVBU0VfRElSL0xDV2FsbHBhcGVyQWRkT24uZHlsaWIiIFwKICAgICAgICAgICAgICAiJFJFTEVBU0VfRElSL1NIQTI1NlNVTVMudHh0IiAtLWNsb2JiZXIKICAgICAgICAgIGVsc2UKICAgICAgICAgICAgZ2ggcmVsZWFzZSBjcmVhdGUgIiRUQUciIFwKICAgICAgICAgICAgICAiJFJFTEVBU0VfRElSL0xDV2FsbHBhcGVyQWRkT24uZHlsaWIiIFwKICAgICAgICAgICAgICAiJFJFTEVBU0VfRElSL1NIQTI1NlNVTVMudHh0IiBcCiAgICAgICAgICAgICAgLS10aXRsZSAiJFRBRyIgXAogICAgICAgICAgICAgIC0tbm90ZXMgIiROT1RFUyIgXAogICAgICAgICAgICAgIC0tdGFyZ2V0ICIkVEFSR0VUX1NIQSIKICAgICAgICAgIGZpCiAgICAgICAgICAjIEVhY2ggc3VjY2Vzc2Z1bCBidWlsZCBwdWJsaXNoZXMgaXRzIG93biByZWxlYXNlLCB0aGVuIGFkdmFuY2VzIHRoZQogICAgICAgICAgIyBwYXRjaCBudW1iZXIgYnkgMSBmb3IgdGhlIG5leHQgb25lLiBbc2tpcCBjaV0gYXZvaWRzIGEgcmVidWlsZCBsb29wLgogICAgICAgICAgSUZTPScuJyByZWFkIC1yIE1BSk9SIE1JTk9SIFBBVENIIDw8PCAiJFZFUlNJT04iCiAgICAgICAgICBORVhUPSIke01BSk9SfS4ke01JTk9SfS4kKCgxMCMkUEFUQ0ggKyAxKSkiCiAgICAgICAgICBwcmludGYgJyVzXG4nICIkTkVYVCIgPiBWRVJTSU9OCiAgICAgICAgICBnaXQgY29uZmlnIHVzZXIubmFtZSAiZ2l0aHViLWFjdGlvbnNbYm90XSIKICAgICAgICAgIGdpdCBjb25maWcgdXNlci5lbWFpbCAiNDE4OTgyODIrZ2l0aHViLWFjdGlvbnNbYm90XUB1c2Vycy5ub3JlcGx5LmdpdGh1Yi5jb20iCiAgICAgICAgICBpZiAhIGdpdCBkaWZmIC0tcXVpZXQgLS0gVkVSU0lPTjsgdGhlbgogICAgICAgICAgICBnaXQgYWRkIFZFUlNJT04KICAgICAgICAgICAgZ2l0IGNvbW1pdCAtbSAiY2hvcmU6IGJ1bXAgdmVyc2lvbiB0byAke05FWFR9IFtza2lwIGNpXSIKICAgICAgICAgICAgZ2l0IHB1c2ggb3JpZ2luIEhFQUQ6bWFpbgogICAgICAgICAgZmkK
+name: build
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'macOS runner 标签（默认 macos-26-intel；需要旧 Xcode 时可改选 macos-15-intel）'
+        required: false
+        default: macos-26-intel
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-15-intel
+
+permissions:
+  contents: write
+
+# 同一分支只保留一个在途构建：正在运行的任务不会被打断，重复触发只会替换排队中的那一个。
+# 注意：排队期间再次 dispatch 会取消上一个 pending 运行，等于重新排队；触发一次后请等待调度。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build (${{ inputs.runner || 'macos-26-intel' }})
+    # 单作业顺序执行，默认 macOS 26 Intel runner 交叉编译为 arm64（产物架构由 build.sh 决定）。
+    # 不使用 macOS arm64 标签（macos-15 / macos-26 / macos-latest）：该容量池在高峰期长期排队。
+    # 也不做多标签并行抢占：未抢到 runner 的兄弟作业会一直停留在 queued，Actions 没有单作业取消接口，
+    # 整个运行无法收尾；现在作业结束即运行结束，需要旧 Xcode 时用 workflow_dispatch 改选标签。
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Needed by the version-bump commit in Publish Release.
+          persist-credentials: true
+
+      - name: Show Xcode
+        run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build dylib
+        run: |
+          set -euo pipefail
+          bash scripts/build.sh 2>&1 | tee build.log
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          file dist/LCWallpaperAddOn.dylib
+          ARCHS="$(xcrun lipo -archs dist/LCWallpaperAddOn.dylib)"
+          echo "archs: $ARCHS"
+          test "$ARCHS" = "arm64"
+          codesign --verify --strict --verbose=2 dist/LCWallpaperAddOn.dylib
+          ( cd dist && shasum -a 256 LCWallpaperAddOn.dylib > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt )
+          grep -aq "LCWallpaperAddOnInstalledMarker" dist/LCWallpaperAddOn.dylib
+          echo "VERIFY OK: arm64, ad-hoc signed, valid SHA256SUMS, has install marker"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: LCWallpaperAddOn-dylib
+          path: |
+            dist/LCWallpaperAddOn.dylib
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish Release
+        if: success() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d ' \r\n' < VERSION)"
+          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid VERSION: $VERSION (expected MAJOR.MINOR.PATCH, e.g. 1.3.0)" >&2
+            exit 1
+          fi
+          TAG="LCWallpaperAddOn-V${VERSION}"
+          NOTES="LiveContainer 主屏幕壁纸模块 V${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          RELEASE_DIR="${RUNNER_TEMP}/${TAG}"
+          mkdir -p "$RELEASE_DIR"
+          cp dist/LCWallpaperAddOn.dylib "$RELEASE_DIR/LCWallpaperAddOn.dylib"
+          cp dist/SHA256SUMS.txt "$RELEASE_DIR/SHA256SUMS.txt"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "$RELEASE_DIR/LCWallpaperAddOn.dylib" \
+              "$RELEASE_DIR/SHA256SUMS.txt" --clobber
+          else
+            gh release create "$TAG" \
+              "$RELEASE_DIR/LCWallpaperAddOn.dylib" \
+              "$RELEASE_DIR/SHA256SUMS.txt" \
+              --title "$TAG" \
+              --notes "$NOTES" \
+              --target "$TARGET_SHA"
+          fi
+          # Each successful build publishes its own release, then advances the
+          # patch number by 1 for the next one. [skip ci] avoids a rebuild loop.
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          NEXT="${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+          printf '%s\n' "$NEXT" > VERSION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- VERSION; then
+            git add VERSION
+            git commit -m "chore: bump version to ${NEXT} [skip ci]"
+            git push origin HEAD:main
+          fi
