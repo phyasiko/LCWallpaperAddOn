@@ -233,7 +233,7 @@ static UIImage *gLCWBlurBaseImage = nil;
 static UIImage *gLCWBlurBaseSource = nil;
 static LCWBlurMip *gLCWBlurMip = nil;
 static UIImage *gLCWBlurPendingSource = nil;
-static CGSize gLCWBlurPendingViewport = CGSizeZero;
+static CGSize gLCWBlurPendingViewport;
 
 static id LCWBlurLock(void) {
     static id lock = nil;
