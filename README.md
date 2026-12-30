@@ -74,7 +74,8 @@ CI 为单作业 Intel runner（默认 `macos-26-intel` 交叉编译固定输出 
 
 | 版本 | 说明 |
 | --- | --- |
-| **LCWallpaperAddOn-V1.3.2** | 大半径高斯改为分级渲染，高模糊档位保持稳定速度 |
+| **LCWallpaperAddOn-V1.3.3** | 缓存降采样金字塔并提前预热，首次拖动与连续调节更跟手 |
+| LCWallpaperAddOn-V1.3.2 | 大半径高斯改为分级渲染，高模糊档位保持稳定速度 |
 | LCWallpaperAddOn-V1.3.1 | 模糊强度按屏幕尺寸标定，100% 对齐系统毛玻璃观感 |
 | LCWallpaperAddOn-V1.3.0 | 公共基底缓存与单任务合并调度，连续调节更跟手 |
 | LCWallpaperAddOn-V1.2.0 | 主屏与预览统一连续模糊，修复主屏模糊满档问题 |
