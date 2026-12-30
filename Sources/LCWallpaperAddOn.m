@@ -291,7 +291,7 @@ static CGImageRef LCWCreateCGImage(CIImage *image, CGRect extent, CGColorSpaceRe
     CIContext *ctx = LCWBlurCIContext();
     if (outSpace) {
         return [ctx createCGImage:image fromRect:extent format:kCIFormatRGBA8
-                       colorSpace:outSpace options:nil];
+                       colorSpace:outSpace];
     }
     return [ctx createCGImage:image fromRect:extent];
 }
