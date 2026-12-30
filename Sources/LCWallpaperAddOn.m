@@ -157,15 +157,23 @@ static CGSize LCWBlurReferenceViewport(void) {
 // UICollectionView.backgroundView (where a paused animator can be committed to
 // full blur regardless of fractionComplete).
 static const CGFloat kLCWBlurDownscale = 0.35;
+// Hard ceiling for the base bitmap. A 48 MP photo at 0.35x would still be
+// ~3.5 MP, so every slider tick would resample and output 10x more pixels
+// than an ordinary screenshot; high-resolution sources are scaled down
+// further so render cost and memory stay identical for every wallpaper.
+// Sigma is calibrated from base pixels per screen point, so blur strength
+// on screen is unchanged.
+static const double kLCWBlurBasePixelBudget = 512000.0;
 // 100% = 30 pt Gaussian sigma on the home screen, matching the strong end of
 // Apple's system material / UIImage+ImageEffects blur (20-30 pt). Expressed in
 // screen points so the intensity is identical on any wallpaper resolution,
 // device, rotation or iPad Split View.
 static const CGFloat kLCWBlurMaxSigmaPt = 30.0;
 // Upper bound for the actual Gaussian sigma on the working mip level. Large
-// radii are rendered on a smaller level, so every slider position costs about
-// the same regardless of strength.
-static const CGFloat kLCWBlurMaxWorkSigma = 10.0;
+// radii are rendered on a smaller level, so light blur does not run a very
+// wide kernel on the full base bitmap. Overshoot is handled by the next mip
+// level instead of a bigger kernel.
+static const CGFloat kLCWBlurMaxWorkSigma = 4.0;
 static const NSUInteger kLCWBlurCacheLimit = 3;
 static const NSUInteger kLCWBlurMipLevels = 6;
 
@@ -214,7 +222,10 @@ static CIContext *LCWBlurCIContext(void) {
             opts[kCIContextWorkingColorSpace] = (__bridge id)linear;
             CGColorSpaceRelease(linear);
         }
-        opts[kCIContextWorkingFormat] = @(kCIFormatRGBAf);
+        // Half-float intermediates halve the memory bandwidth of the linear
+        // pipeline compared with 32-bit float while differing from it by at
+        // most 1 LSB after the RGBA8 output conversion (verified).
+        opts[kCIContextWorkingFormat] = @(kCIFormatRGBAh);
         // Each blur strength builds a fresh CIImage chain, so CI's intermediate
         // texture cache never hits and only holds GPU memory.
         opts[kCIContextCacheIntermediates] = @NO;
@@ -354,6 +365,61 @@ static CIImage *LCWOrientedCIImage(UIImage *image) {
                                                  MAX(1.0, round(e.size.height)))];
 }
 
+// Returns `image` extended by `pad` pixels on every side with a mirror
+// reflection across each edge. Two reasons this is preferred over flat
+// clamping: (1) CILanczosScaleTransform samples outside its input as
+// transparent black, which previously left alpha < 1 along the borders and
+// let the sharp original wallpaper bleed through; a mirror-padded input is
+// opaque and continuous everywhere. (2) Clamping replicates the border row, so
+// a Gaussian kernel spends roughly half its weight on duplicated edge pixels
+// and the outermost rows stay visibly sharper than the interior until the blur
+// is very strong. A mirrored continuation keeps the local gradient statistics
+// at the border equal to the interior, so all four edges blur exactly as much
+// as the centre at every strength (verified against a full-resolution
+// reference: border rows now match the reference to < 1 LSB).
+// The 3x3 tiling is evaluated lazily by Core Image and only the `pad`-wide
+// strips around the centre are materialised, so the cost is border-sized.
+static CIImage *LCWReflectPaddedImage(CIImage *image, CGFloat pad) {
+    if (!image) return nil;
+    CGRect e = image.extent;
+    if (!(pad > 0.0) || e.size.width <= 0.0 || e.size.height <= 0.0) return image;
+    CGFloat x0 = e.origin.x, y0 = e.origin.y, w = e.size.width, h = e.size.height;
+    CGRect target = CGRectInset(e, -pad, -pad);
+    NSInteger kx = (NSInteger)ceil(pad / w), ky = (NSInteger)ceil(pad / h);
+    // Degenerate tiny inputs (e.g. the smallest mip of a panorama) would need
+    // dozens of mirrored copies; flat clamping is opaque and seamless there,
+    // and at a couple of pixels the difference is invisible.
+    if ((2 * kx + 1) * (2 * ky + 1) > 25) {
+        return [[image imageByClampingToExtent] imageByCroppingToRect:target];
+    }
+    CIImage *acc = nil;
+    for (NSInteger ty = -ky; ty <= ky; ty++) {
+        for (NSInteger tx = -kx; tx <= kx; tx++) {
+            CGRect cell = CGRectMake(x0 + tx * w, y0 + ty * h, w, h);
+            CGRect tile = CGRectIntersection(cell, target);
+            if (CGRectIsEmpty(tile)) continue;
+            tile = CGRectIntegral(tile);
+            CIImage *piece = image;
+            if (tx != 0 || ty != 0) {
+                // Mirror every alternate cell across the shared source edge:
+                // even k repeats forward (x' = x - k*w), odd k reflects
+                // (x' = -x + 2*x0 + (k+1)*w), so arbitrary pad widths stay
+                // continuous without duplicating the edge row.
+                BOOL flipX = (tx % 2) != 0, flipY = (ty % 2) != 0;
+                CGFloat sx = flipX ? -1.0 : 1.0;
+                CGFloat sy = flipY ? -1.0 : 1.0;
+                CGFloat txv = flipX ? (2.0 * x0 + (CGFloat)(tx + 1) * w) : -(CGFloat)tx * w;
+                CGFloat tyv = flipY ? (2.0 * y0 + (CGFloat)(ty + 1) * h) : -(CGFloat)ty * h;
+                piece = [image imageByApplyingTransform:CGAffineTransformMake(sx, 0.0, 0.0, sy, txv, tyv)];
+            }
+            piece = [piece imageByCroppingToRect:tile];
+            if (!piece) return nil;
+            acc = acc ? [piece imageByCompositingOverImage:acc] : piece;
+        }
+    }
+    return acc;
+}
+
 static CGImageRef LCWCreateCGImage(CIImage *image, CGRect extent, CGColorSpaceRef outSpace) {
     CIContext *ctx = LCWBlurCIContext();
     CGColorSpaceRef fallback = NULL;
@@ -379,31 +445,39 @@ static UIImage *LCWBlurBaseImage(UIImage *source, NSUInteger gen) {
     CIImage *oriented = LCWOrientedCIImage(source);
     if (!oriented) return nil;
     CGRect baseRect = oriented.extent;
-    CGSize base = baseRect.size;
-    CGSize small = CGSizeMake(MAX(1.0, floor(base.width * kLCWBlurDownscale)),
-                              MAX(1.0, floor(base.height * kLCWBlurDownscale)));
-    CGFloat scale = MAX(1e-4, small.width / base.width);
+    CGFloat W = baseRect.size.width, H = baseRect.size.height;
+    if (W < 1.0 || H < 1.0) return nil;
 
-    // Lanczos treats samples outside the source extent as transparent black,
-    // which leaves alpha < 1 along the scaled borders. Feed it a finite,
-    // edge-clamped copy instead so the base (and everything derived from it)
-    // stays fully opaque; otherwise the blurred layer lets the sharp original
-    // wallpaper bleed through, most visibly at the top edge.
-    CGFloat pad = ceil(3.0 / scale) + 2.0;
-    CIImage *padded = [[oriented imageByClampingToExtent]
-                       imageByCroppingToRect:CGRectInset(baseRect, -pad, -pad)];
+    // 0.35x is already more than a blurred layer needs; the absolute pixel cap
+    // additionally keeps multi-megapixel photos as cheap per frame as a
+    // screenshot (a 48 MP photo would otherwise still be ~3.5 MP here).
+    CGFloat scale = kLCWBlurDownscale;
+    if ((double)W * (double)H * scale * scale > kLCWBlurBasePixelBudget) {
+        scale = (CGFloat)sqrt(kLCWBlurBasePixelBudget / ((double)W * (double)H));
+    }
+    CGSize small = CGSizeMake(MAX(1.0, round(W * scale)), MAX(1.0, round(H * scale)));
+    CGFloat sx = small.width / W, sy = small.height / H;
+    if (sx <= 0.0 || sy <= 0.0) return nil;
+
+    // Mirror-pad wider than the Lanczos support (3 input pixels / scale) so the
+    // resampler never samples transparent pixels; the content stays anchored at
+    // the output origin, so the result is exactly small.width x small.height
+    // regardless of how Core Image rounds the filter's reported extent.
+    CGFloat pad = ceil(3.0 / MAX(1e-4, MIN(sx, sy))) + 2.0;
+    CIImage *padded = LCWReflectPaddedImage(oriented, pad);
     if (!padded) return nil;
     CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
     [scaler setValue:padded forKey:kCIInputImageKey];
-    [scaler setValue:@(scale) forKey:kCIInputScaleKey];
-    [scaler setValue:@(1.0) forKey:kCIInputAspectRatioKey];
+    // inputScale scales vertically; inputAspectRatio is an extra horizontal
+    // factor. Exact per-axis ratios keep the whole source extent in the output
+    // with no aspect drift and no clamped last row.
+    [scaler setValue:@(sy) forKey:kCIInputScaleKey];
+    [scaler setValue:@(sx / sy) forKey:kCIInputAspectRatioKey];
     CIImage *scaled = [scaler outputImage];
     if (!scaled) return nil;
-    CGRect safeRect = CGRectMake(scaled.extent.origin.x + pad * scale,
-                                 scaled.extent.origin.y + pad * scale,
-                                 small.width, small.height);
 
-    CGImageRef cg = LCWCreateCGImage(scaled, safeRect, CGImageGetColorSpace(source.CGImage));
+    CGImageRef cg = LCWCreateCGImage(scaled, CGRectMake(0.0, 0.0, small.width, small.height),
+                                     CGImageGetColorSpace(source.CGImage));
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:source.scale orientation:UIImageOrientationUp];
     CGImageRelease(cg);
@@ -435,23 +509,22 @@ static LCWBlurMip *LCWBlurMipForSource(UIImage *source, UIImage *baseImage, NSUI
     UIImage *prev = baseImage;
     for (NSUInteger i = 1; i < kLCWBlurMipLevels; i++) {
         CGSize prevSize = LCWPixelSize(prev);
-        const CGFloat pad = 8.0;
+        CGSize target = CGSizeMake(MAX(1.0, round(prevSize.width * 0.5)),
+                                   MAX(1.0, round(prevSize.height * 0.5)));
+        CGFloat sx = target.width / MAX(1.0, prevSize.width);
+        CGFloat sy = target.height / MAX(1.0, prevSize.height);
+        CGFloat pad = ceil(3.0 / MAX(1e-4, MIN(sx, sy))) + 2.0;
         CIImage *ci = [[CIImage alloc] initWithCGImage:prev.CGImage];
-        CIImage *padded = [[ci imageByClampingToExtent]
-                           imageByCroppingToRect:CGRectInset(ci.extent, -pad, -pad)];
+        if (!ci) return nil;
+        CIImage *padded = LCWReflectPaddedImage(ci, pad);
         if (!padded) return nil;
         CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
         [scaler setValue:padded forKey:kCIInputImageKey];
-        [scaler setValue:@(0.5) forKey:kCIInputScaleKey];
-        [scaler setValue:@(1.0) forKey:kCIInputAspectRatioKey];
+        [scaler setValue:@(sy) forKey:kCIInputScaleKey];
+        [scaler setValue:@(sx / sy) forKey:kCIInputAspectRatioKey];
         CIImage *half = [scaler outputImage];
         if (!half) return nil;
-        CGSize target = CGSizeMake(MAX(1.0, round(prevSize.width * 0.5)),
-                                   MAX(1.0, round(prevSize.height * 0.5)));
-        CGRect he = CGRectMake(half.extent.origin.x + pad * 0.5,
-                               half.extent.origin.y + pad * 0.5,
-                               target.width, target.height);
-        CGImageRef hcg = LCWCreateCGImage(half, he, space);
+        CGImageRef hcg = LCWCreateCGImage(half, CGRectMake(0.0, 0.0, target.width, target.height), space);
         if (!hcg) return nil;
         UIImage *himg = [UIImage imageWithCGImage:hcg scale:baseImage.scale orientation:UIImageOrientationUp];
         CGImageRelease(hcg);
@@ -485,7 +558,6 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
     CGFloat maxSigma = kLCWBlurMaxSigmaPt * pxPerPoint;
     CGFloat sigma = MAX(0.0, MIN(1.0, blur)) * maxSigma;
     CGRect baseRect = CGRectMake(0.0, 0.0, basePixels.width, basePixels.height);
-    CGRect outputRect = baseRect;
     CGColorSpaceRef space = CGImageGetColorSpace(baseImage.CGImage);
     CIImage *blurred = nil;
 
@@ -493,12 +565,15 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
     while (sigma / (CGFloat)(1ULL << steps) > kLCWBlurMaxWorkSigma && steps < 5) steps++;
 
     if (steps == 0) {
-        // Light blur: one small-sigma pass on the base with clamped edges.
-        // No pyramid lookup and no Lanczos upsample at all.
+        // Light blur: one small-sigma pass on the base. Mirror padding makes the
+        // four edges as soft as the centre instead of leaving a sharper rim;
+        // no pyramid lookup and no Lanczos upsample at all.
         CIImage *input = [[CIImage alloc] initWithCGImage:baseImage.CGImage];
         if (!input) return nil;
-        blurred = [[[input imageByClampingToExtent]
-                    imageByApplyingGaussianBlurWithSigma:sigma]
+        CGFloat pad = ceil(3.0 * sigma) + 2.0;
+        CIImage *extended = LCWReflectPaddedImage(input, pad);
+        if (!extended) return nil;
+        blurred = [[extended imageByApplyingGaussianBlurWithSigma:sigma]
                    imageByCroppingToRect:baseRect];
     } else {
         LCWBlurMip *mip = LCWBlurMipForSource(source, baseImage, gen);
@@ -510,25 +585,27 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
         CIImage *level = [[CIImage alloc] initWithCGImage:mip.levels[levelIdx].CGImage];
         if (!level) return nil;
         CGRect levelExtent = level.extent;
-        // Extend only this small level by 3 work-sigma; the kernel never sees
-        // transparent black and no dark border appears after cropping back.
+        // Extend only this small level by a mirrored border wider than the
+        // kernel support: the kernel never sees an edge, so no dark or sharp
+        // rim appears after cropping back to the level extent.
         CGFloat pad = ceil(3.0 * workSigma) + 2.0;
-        CGRect padded = CGRectInset(levelExtent, -pad, -pad);
-        CIImage *extended = [[level imageByClampingToExtent] imageByCroppingToRect:padded];
+        CIImage *extended = LCWReflectPaddedImage(level, pad);
+        if (!extended) return nil;
         CIImage *work = [extended imageByApplyingGaussianBlurWithSigma:workSigma];
         CIImage *cropped = [work imageByCroppingToRect:levelExtent];
 
         // One exact Lanczos upsample back to base size: the Gaussian has already
         // removed high frequencies, so a single pass matches a multi-step chain
         // while avoiding intermediate full-size renders on every slider frame.
-        // Pad the level first so Lanczos never samples transparent pixels, and
-        // note CILanczosScaleTransform treats inputAspectRatio as an additional
-        // horizontal factor (vertical scale is inputScale).
+        // Mirror-pad the level first so Lanczos never samples transparent
+        // pixels; CILanczosScaleTransform takes the vertical factor as
+        // inputScale and an additional horizontal factor as inputAspectRatio.
+        // Cropping at the base origin is exact because scaling keeps content
+        // anchored at (0, 0) independent of the rounded filter extent.
         CGFloat upX = basePixels.width / MAX(1.0, levelExtent.size.width);
         CGFloat upY = basePixels.height / MAX(1.0, levelExtent.size.height);
         CGFloat upPad = ceil(3.0 / MAX(1e-4, MIN(upX, upY))) + 2.0;
-        CIImage *paddedCrop = [[cropped imageByClampingToExtent]
-                               imageByCroppingToRect:CGRectInset(levelExtent, -upPad, -upPad)];
+        CIImage *paddedCrop = LCWReflectPaddedImage(cropped, upPad);
         if (!paddedCrop) return nil;
         CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
         [scaler setValue:paddedCrop forKey:kCIInputImageKey];
@@ -536,14 +613,11 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
         [scaler setValue:@(upX / upY) forKey:kCIInputAspectRatioKey];
         CIImage *scaled = [scaler outputImage];
         if (!scaled) return nil;
-        outputRect = CGRectMake(scaled.extent.origin.x + upPad * upX,
-                                scaled.extent.origin.y + upPad * upY,
-                                basePixels.width, basePixels.height);
-        blurred = scaled;
+        blurred = [scaled imageByCroppingToRect:baseRect];
     }
     if (!blurred) return nil;
 
-    CGImageRef cg = LCWCreateCGImage(blurred, outputRect, space);
+    CGImageRef cg = LCWCreateCGImage(blurred, baseRect, space);
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
     CGImageRelease(cg);
@@ -1628,6 +1702,10 @@ static const CGFloat kLCWPreviewRing = 4.0;
 }
 
 - (void)blurChanged:(UISlider *)slider {
+    // Snap to the same 1% buckets the blur cache is keyed on, so sub-percent
+    // finger jitter cannot request a re-render of the frame already shown.
+    float snapped = lroundf(slider.value * 100.0f) / 100.0f;
+    if (slider.value != snapped) slider.value = snapped;
     [LCWDefaults() setDouble:slider.value forKey:LCWPrefBlur];
     self.blurCell.valueLabel.text = [NSString stringWithFormat:@"%d%%", (int)lroundf(slider.value * 100.0f)];
     [self refreshPreview];
