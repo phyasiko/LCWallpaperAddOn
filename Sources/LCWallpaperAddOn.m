@@ -162,6 +162,10 @@ static const CGFloat kLCWBlurDownscale = 0.35;
 // screen points so the intensity is identical on any wallpaper resolution,
 // device, rotation or iPad Split View.
 static const CGFloat kLCWBlurMaxSigmaPt = 30.0;
+// Upper bound for the actual Gaussian sigma on the working mip level. Large
+// radii are rendered on a smaller level, so every slider position costs about
+// the same regardless of strength.
+static const CGFloat kLCWBlurMaxWorkSigma = 10.0;
 static const NSUInteger kLCWBlurCacheLimit = 3;
 
 static dispatch_queue_t LCWBlurQueue(void) {
@@ -367,6 +371,20 @@ static UIImage *LCWBlurBaseImage(UIImage *source, NSUInteger gen) {
     return out;
 }
 
+// Repeated halving / doubling gives a proper anti-aliased mip pyramid.
+static CIImage *LCWScaleCIImage(CIImage *image, CGFloat scale, NSUInteger steps) {
+    CIImage *result = image;
+    for (NSUInteger i = 0; i < steps; i++) {
+        CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
+        [scaler setValue:result forKey:kCIInputImageKey];
+        [scaler setValue:@(scale) forKey:kCIInputScaleKey];
+        [scaler setValue:@(1.0) forKey:kCIInputAspectRatioKey];
+        result = [scaler outputImage];
+        if (!result) return nil;
+    }
+    return result;
+}
+
 static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, NSUInteger gen) {
     if (!source || blur <= 0.001) return nil;
     NSString *key = LCWBlurKey(source, blur);
@@ -388,10 +406,33 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, NSUInteger 
     CGFloat pxPerPoint = MAX(extent.size.width / MAX(1.0, viewport.width),
                              extent.size.height / MAX(1.0, viewport.height));
     CGFloat sigma = MAX(0.0, MIN(1.0, blur)) * kLCWBlurMaxSigmaPt * pxPerPoint;
-    // Clamp edge pixels so the Gaussian kernel never samples transparent black
-    // beyond the border; crop back to the exact extent after blurring.
-    CIImage *blurred = [[input imageByClampingToExtent]
-                        imageByApplyingGaussianBlurWithSigma:sigma];
+
+    // A large-radius Gaussian is band-limited, so blurring at a lower mip level
+    // and scaling back is visually identical while avoiding a huge convolution
+    // kernel. This keeps render time nearly flat across 0-100%.
+    NSUInteger steps = 0;
+    while (sigma / (CGFloat)(1ULL << steps) > kLCWBlurMaxWorkSigma && steps < 5) steps++;
+    CGFloat factor = (CGFloat)(1ULL << steps);
+    CGFloat workSigma = sigma / factor;
+
+    // Extend edge pixels by 3 sigma before downsampling so the kernel never
+    // samples transparent black and no dark border appears after cropping back.
+    CGFloat pad = ceil(3.0 * sigma) + 2.0;
+    CGRect padded = CGRectInset(extent, -pad, -pad);
+    CIImage *clamped = [[input imageByClampingToExtent] imageByCroppingToRect:padded];
+    CIImage *work = LCWScaleCIImage(clamped, 0.5, steps);
+    if (!work) return nil;
+
+    CIImage *blurredWork = [[work imageByClampingToExtent]
+                            imageByApplyingGaussianBlurWithSigma:workSigma];
+    CGRect targetRect = CGRectMake(extent.origin.x / factor,
+                                   extent.origin.y / factor,
+                                   extent.size.width / factor,
+                                   extent.size.height / factor);
+    CIImage *cropped = [blurredWork imageByCroppingToRect:targetRect];
+    CIImage *blurred = LCWScaleCIImage(cropped, 2.0, steps);
+    if (!blurred) return nil;
+
     CGImageRef cg = LCWCreateCGImage(blurred, extent, CGImageGetColorSpace(baseImage.CGImage));
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
