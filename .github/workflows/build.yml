@@ -38,7 +38,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          persist-credentials: false
+          # Needed by the version-bump commit in Publish Release.
+          persist-credentials: true
 
       - name: Show Xcode
         run: xcodebuild -version && xcrun --sdk iphoneos --show-sdk-path
@@ -90,9 +91,9 @@ jobs:
             [0-9]*.[0-9]*.[0-9]*) ;;
             *) echo "Invalid VERSION: $VERSION" >&2; exit 1 ;;
           esac
-          TAG="v${VERSION}"
-          NOTES="LiveContainer 主屏幕壁纸模块 v${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
-          RELEASE_DIR="${RUNNER_TEMP}/lcwallpaper-release"
+          TAG="LCWallpaperAddOn-${VERSION}"
+          NOTES="LiveContainer 主屏幕壁纸模块 ${VERSION}。安装到 Documents/Tweaks/UIAddOns/LCWallpaperAddOn.dylib 后重启 LiveContainer。"
+          RELEASE_DIR="${RUNNER_TEMP}/${TAG}"
           mkdir -p "$RELEASE_DIR"
           cp dist/LCWallpaperAddOn.dylib "$RELEASE_DIR/LCWallpaperAddOn.dylib"
           cp dist/SHA256SUMS.txt "$RELEASE_DIR/SHA256SUMS.txt"
@@ -104,7 +105,19 @@ jobs:
             gh release create "$TAG" \
               "$RELEASE_DIR/LCWallpaperAddOn.dylib" \
               "$RELEASE_DIR/SHA256SUMS.txt" \
-              --title "v${VERSION}" \
+              --title "$TAG" \
               --notes "$NOTES" \
               --target "$TARGET_SHA"
+          fi
+          # Each successful build publishes its own release, then advances the
+          # patch number for the next one. [skip ci] avoids a rebuild loop.
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          NEXT="${MAJOR}.${MINOR}.$((10#$PATCH + 1))"
+          printf '%s\n' "$NEXT" > VERSION
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- VERSION; then
+            git add VERSION
+            git commit -m "chore: bump version to ${NEXT} [skip ci]"
+            git push origin HEAD:main
           fi
