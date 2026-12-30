@@ -71,14 +71,6 @@ bash scripts/build.sh
 
 CI 为单作业 Intel runner（默认 `macos-26-intel` 交叉编译固定输出 arm64；需要旧 Xcode 时在 Actions 手动 `Run workflow` 改选 `macos-15-intel`），并校验架构、ad-hoc 签名、`SHA256SUMS.txt` 与安装标记。
 
-## 版本
-
-| 版本 | 说明 |
-| --- | --- |
-| **LCWallpaperAddOn-V1.3.0** | 线性光浮点高斯与 Lanczos 基底缓存、单任务合并调度，狂拖更跟手且低开销 |
-| LCWallpaperAddOn-V1.2 | 主屏与预览统一连续高斯模糊，修复主屏模糊满档问题 |
-| LCWallpaperAddOn-V0.1.0 ~ V1.0.1 | 历史版本，仅作留存 |
-
 ## 注意
 
 - 产物为 ad-hoc 签名，分发到其他设备前请按需重签。
