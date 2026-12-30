@@ -169,15 +169,14 @@ static const CGFloat kLCWBlurMaxWorkSigma = 10.0;
 static const NSUInteger kLCWBlurCacheLimit = 3;
 static const NSUInteger kLCWBlurMipLevels = 6;
 
-// Materialized mip pyramid for one wallpaper. Every blur strength picks a level
-// whose sigma is small, so the expensive downsampling chain is paid once per
-// wallpaper instead of once per slider frame.
+// Materialized, un-padded mip pyramid for one wallpaper. It depends only on
+// the wallpaper itself (never on viewport or blur strength), so rotation and
+// Split View never invalidate it. Per-strength edge extension happens on the
+// chosen small level instead of inflating every cached level.
 @interface LCWBlurMip : NSObject
 @property(nonatomic, strong) UIImage *source;
 @property(nonatomic, strong) NSArray<UIImage *> *levels;
-@property(nonatomic, assign) CGFloat pad;
 @property(nonatomic, assign) CGSize baseSize;
-@property(nonatomic, assign) CGSize viewport;
 @end
 
 @implementation LCWBlurMip
@@ -357,11 +356,19 @@ static CIImage *LCWOrientedCIImage(UIImage *image) {
 
 static CGImageRef LCWCreateCGImage(CIImage *image, CGRect extent, CGColorSpaceRef outSpace) {
     CIContext *ctx = LCWBlurCIContext();
-    if (outSpace) {
-        return [ctx createCGImage:image fromRect:extent format:kCIFormatRGBA8
-                       colorSpace:outSpace];
+    CGColorSpaceRef fallback = NULL;
+    // RGBA8 output needs an RGB destination space; a grayscale/CMYK source or
+    // an untagged image would otherwise make createCGImage fail and silently
+    // drop the blur layer.
+    if (!outSpace || CGColorSpaceGetModel(outSpace) != kCGColorSpaceModelRGB) {
+        fallback = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!fallback) fallback = CGColorSpaceCreateDeviceRGB();
+        outSpace = fallback;
     }
-    return [ctx createCGImage:image fromRect:extent];
+    CGImageRef cg = [ctx createCGImage:image fromRect:extent format:kCIFormatRGBA8
+                             colorSpace:outSpace];
+    if (fallback) CGColorSpaceRelease(fallback);
+    return cg;
 }
 
 static UIImage *LCWBlurBaseImage(UIImage *source, NSUInteger gen) {
@@ -399,34 +406,22 @@ static UIImage *LCWBlurBaseImage(UIImage *source, NSUInteger gen) {
     return out;
 }
 
-// Build and hold one materialized mip pyramid per wallpaper. Padding is sized
-// for the maximum possible sigma (3 sigma edge extension), so every level is
-// safe for every slider position without recomputing the downsample chain.
-static LCWBlurMip *LCWBlurMipForSource(UIImage *source, UIImage *baseImage,
-                                       CGSize viewport, CGFloat maxSigma, NSUInteger gen) {
-    CGFloat neededPad = ceil(3.0 * maxSigma) + 2.0;
+// Build and hold one materialized mip pyramid per wallpaper. Level 0 is the
+// existing base image; each following level is a Lanczos halving. No padding is
+// baked in, so total pyramid memory is ~1.33x base instead of ~3.5x, and the
+// pyramid never needs rebuilding on rotation or Split View changes.
+static LCWBlurMip *LCWBlurMipForSource(UIImage *source, UIImage *baseImage, NSUInteger gen) {
+    CGSize basePixels = LCWPixelSize(baseImage);
     @synchronized(LCWBlurLock()) {
         if (gen != __atomic_load_n(&gLCWBlurGeneration, __ATOMIC_RELAXED)) return nil;
         LCWBlurMip *m = gLCWBlurMip;
-        if (m && m.source == source && m.pad >= neededPad &&
-            CGSizeEqualToSize(m.baseSize, LCWPixelSize(baseImage)) &&
-            fabs(m.viewport.width - viewport.width) < 1.0 &&
-            fabs(m.viewport.height - viewport.height) < 1.0) return m;
+        if (m && m.source == source && m.levels.count == kLCWBlurMipLevels &&
+            CGSizeEqualToSize(m.baseSize, basePixels)) return m;
     }
     CGColorSpaceRef space = CGImageGetColorSpace(baseImage.CGImage);
-    CIImage *baseCI = [[CIImage alloc] initWithCGImage:baseImage.CGImage];
-    if (!baseCI) return nil;
-    CGRect extent = baseCI.extent;
-    CGRect padded = CGRectInset(extent, -neededPad, -neededPad);
-    CIImage *first = [[baseCI imageByClampingToExtent] imageByCroppingToRect:padded];
-    CGImageRef cg = LCWCreateCGImage(first, padded, space);
-    if (!cg) return nil;
-    UIImage *top = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
-    CGImageRelease(cg);
-
     NSMutableArray<UIImage *> *levels = [NSMutableArray arrayWithCapacity:kLCWBlurMipLevels];
-    [levels addObject:top];
-    UIImage *prev = top;
+    [levels addObject:baseImage];
+    UIImage *prev = baseImage;
     for (NSUInteger i = 1; i < kLCWBlurMipLevels; i++) {
         CIImage *ci = [[CIImage alloc] initWithCGImage:prev.CGImage];
         CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
@@ -449,9 +444,7 @@ static LCWBlurMip *LCWBlurMipForSource(UIImage *source, UIImage *baseImage,
     LCWBlurMip *mip = [LCWBlurMip new];
     mip.source = source;
     mip.levels = levels;
-    mip.pad = neededPad;
-    mip.baseSize = LCWPixelSize(baseImage);
-    mip.viewport = viewport;
+    mip.baseSize = basePixels;
     @synchronized(LCWBlurLock()) {
         if (gen != __atomic_load_n(&gLCWBlurGeneration, __ATOMIC_RELAXED)) return nil;
         gLCWBlurMip = mip;
@@ -474,40 +467,53 @@ static UIImage *LCWRenderBlurredImage(UIImage *source, CGFloat blur, CGSize view
                              basePixels.height / MAX(1.0, viewport.height));
     CGFloat maxSigma = kLCWBlurMaxSigmaPt * pxPerPoint;
     CGFloat sigma = MAX(0.0, MIN(1.0, blur)) * maxSigma;
-    LCWBlurMip *mip = LCWBlurMipForSource(source, baseImage, viewport, maxSigma, gen);
-    if (!mip) return nil;
+    CGRect baseRect = CGRectMake(0.0, 0.0, basePixels.width, basePixels.height);
+    CGColorSpaceRef space = CGImageGetColorSpace(baseImage.CGImage);
+    CIImage *blurred = nil;
 
     NSUInteger steps = 0;
     while (sigma / (CGFloat)(1ULL << steps) > kLCWBlurMaxWorkSigma && steps < 5) steps++;
-    NSUInteger levelIdx = MIN(steps, mip.levels.count - 1);
-    CGFloat factor = (CGFloat)(1ULL << levelIdx);
-    CGFloat workSigma = sigma / factor;
 
-    CIImage *work = [[CIImage alloc] initWithCGImage:mip.levels[levelIdx].CGImage];
-    if (!work) return nil;
-    CGRect workExtent = work.extent;
-    CGFloat sx = workExtent.size.width / (mip.baseSize.width + 2.0 * mip.pad);
-    CGFloat sy = workExtent.size.height / (mip.baseSize.height + 2.0 * mip.pad);
-    CGRect target = CGRectMake(mip.pad * sx, mip.pad * sy,
-                               mip.baseSize.width * sx, mip.baseSize.height * sy);
-    CIImage *blurredWork = [[work imageByClampingToExtent]
-                            imageByApplyingGaussianBlurWithSigma:workSigma];
-    CIImage *cropped = [blurredWork imageByCroppingToRect:target];
+    if (steps == 0) {
+        // Light blur: one small-sigma pass on the base with clamped edges.
+        // No pyramid lookup and no Lanczos upsample at all.
+        CIImage *input = [[CIImage alloc] initWithCGImage:baseImage.CGImage];
+        if (!input) return nil;
+        blurred = [[[input imageByClampingToExtent]
+                    imageByApplyingGaussianBlurWithSigma:sigma]
+                   imageByCroppingToRect:baseRect];
+    } else {
+        LCWBlurMip *mip = LCWBlurMipForSource(source, baseImage, gen);
+        if (!mip) return nil;
+        NSUInteger levelIdx = MIN(steps, mip.levels.count - 1);
+        CGFloat factor = (CGFloat)(1ULL << levelIdx);
+        CGFloat workSigma = sigma / factor;
 
-    // One exact Lanczos upsample back to base size: the Gaussian has already
-    // removed high frequencies, so a single pass matches a multi-step chain
-    // while avoiding intermediate full-size renders on every slider frame.
-    CGRect baseRect = CGRectMake(0.0, 0.0, mip.baseSize.width, mip.baseSize.height);
-    CGFloat upX = mip.baseSize.width / MAX(1.0, target.size.width);
-    CGFloat upY = mip.baseSize.height / MAX(1.0, target.size.height);
-    CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
-    [scaler setValue:cropped forKey:kCIInputImageKey];
-    [scaler setValue:@(upX) forKey:kCIInputScaleKey];
-    [scaler setValue:@(upY / upX) forKey:kCIInputAspectRatioKey];
-    CIImage *blurred = [[scaler outputImage] imageByCroppingToRect:baseRect];
+        CIImage *level = [[CIImage alloc] initWithCGImage:mip.levels[levelIdx].CGImage];
+        if (!level) return nil;
+        CGRect levelExtent = level.extent;
+        // Extend only this small level by 3 work-sigma; the kernel never sees
+        // transparent black and no dark border appears after cropping back.
+        CGFloat pad = ceil(3.0 * workSigma) + 2.0;
+        CGRect padded = CGRectInset(levelExtent, -pad, -pad);
+        CIImage *extended = [[level imageByClampingToExtent] imageByCroppingToRect:padded];
+        CIImage *work = [extended imageByApplyingGaussianBlurWithSigma:workSigma];
+        CIImage *cropped = [work imageByCroppingToRect:levelExtent];
+
+        // One exact Lanczos upsample back to base size: the Gaussian has already
+        // removed high frequencies, so a single pass matches a multi-step chain
+        // while avoiding intermediate full-size renders on every slider frame.
+        CGFloat upX = basePixels.width / MAX(1.0, levelExtent.size.width);
+        CGFloat upY = basePixels.height / MAX(1.0, levelExtent.size.height);
+        CIFilter *scaler = [CIFilter filterWithName:@"CILanczosScaleTransform"];
+        [scaler setValue:cropped forKey:kCIInputImageKey];
+        [scaler setValue:@(upX) forKey:kCIInputScaleKey];
+        [scaler setValue:@(upY / upX) forKey:kCIInputAspectRatioKey];
+        blurred = [[scaler outputImage] imageByCroppingToRect:baseRect];
+    }
     if (!blurred) return nil;
 
-    CGImageRef cg = LCWCreateCGImage(blurred, baseRect, CGImageGetColorSpace(baseImage.CGImage));
+    CGImageRef cg = LCWCreateCGImage(blurred, baseRect, space);
     if (!cg) return nil;
     UIImage *out = [UIImage imageWithCGImage:cg scale:baseImage.scale orientation:UIImageOrientationUp];
     CGImageRelease(cg);
@@ -534,12 +540,36 @@ static NSHashTable<UIImageView *> *gLCWBlurWaiters = nil;
 static CGFloat gLCWBlurPendingBlur = 0.0;
 static BOOL gLCWBlurInFlight = NO;
 
-// Warm up the CI context, resolution-independent base, padded mip pyramid and
-// the currently selected blur strength on the background queue. Called on the
-// main thread when settings opens and when a new wallpaper is imported, so the
-// first slider move never pays cold-start cost.
-static void LCWBlurPrewarm(UIImage *source, CGFloat blur) {
+// Caller must hold LCWBlurLock. There is one shared pending job for every
+// waiting view, so it may only be cancelled when no remaining waiter still
+// wants that exact source and strength. Clearing it unconditionally could
+// starve the other view (home screen or preview) when one view hit the cache
+// or moved to 0% first.
+static void LCWDropPendingIfOrphaned(void) {
+    if (!gLCWBlurPendingSource) return;
+    for (UIImageView *v in gLCWBlurWaiters) {
+        LCWBlurWait *wait = objc_getAssociatedObject(v, &kLCWBlurWaitKey);
+        if (wait && wait.source == gLCWBlurPendingSource &&
+            lround(wait.blur * 100.0) == lround(gLCWBlurPendingBlur * 100.0)) return;
+    }
+    gLCWBlurPendingSource = nil;
+    gLCWBlurPendingViewport = CGSizeZero;
+}
+
+static void LCWSetBlurredImage(UIImageView *view, UIImage *source, CGFloat blur);
+
+// Idempotent warm-up: checks whether the shared base, mip pyramid and the
+// currently selected derived image are already cached, and only computes what
+// is missing on the background queue.
+static void LCWBlurEnsureWarm(UIImage *source, CGFloat blur) {
     if (!source) return;
+    @synchronized(LCWBlurLock()) {
+        LCWBlurCacheInit();
+        if (gLCWBlurBaseSource == source && gLCWBlurBaseImage != nil &&
+            gLCWBlurMip != nil && gLCWBlurMip.source == source &&
+            CGSizeEqualToSize(gLCWBlurMip.baseSize, LCWPixelSize(gLCWBlurBaseImage)) &&
+            (blur <= 0.001 || gLCWBlurCache[LCWBlurKey(source, blur)] != nil)) return;
+    }
     CGSize viewport = LCWBlurReferenceViewport();
     NSUInteger gen = __atomic_load_n(&gLCWBlurGeneration, __ATOMIC_RELAXED);
     dispatch_async(LCWBlurQueue(), ^{
@@ -547,11 +577,25 @@ static void LCWBlurPrewarm(UIImage *source, CGFloat blur) {
         (void)LCWBlurCIContext();
         UIImage *base = LCWBlurBaseImage(source, gen);
         if (!base) return;
-        CGSize basePixels = LCWPixelSize(base);
-        CGFloat pxPerPoint = MAX(basePixels.width / MAX(1.0, viewport.width),
-                                 basePixels.height / MAX(1.0, viewport.height));
-        (void)LCWBlurMipForSource(source, base, viewport, kLCWBlurMaxSigmaPt * pxPerPoint, gen);
+        (void)LCWBlurMipForSource(source, base, gen);
         if (blur > 0.001) (void)LCWRenderBlurredImage(source, blur, viewport, gen);
+        // A first gesture almost always starts at 1%; warming that one step
+        // makes the very first slider frame a pure cache hit.
+        if (blur <= 0.02) (void)LCWRenderBlurredImage(source, 0.01, viewport, gen);
+    });
+}
+
+// Called once when the dylib loads. If a wallpaper already exists, ensure the
+// shared cache is built right away so the first slider drag is never cold.
+static void LCWBlurStartupWarm(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!LCWEnabled()) return;
+            UIImage *img = LCWWallpaperImage();
+            if (!img) return;
+            LCWBlurEnsureWarm(img, (CGFloat)LCWNumber(LCWPrefBlur, 0.0));
+        });
     });
 }
 
@@ -592,7 +636,13 @@ static void LCWBlurSchedule(void) {
                     @synchronized(LCWBlurLock()) {
                         [gLCWBlurWaiters removeObject:v];
                     }
-                    if (!stale && out && v.image != out) v.image = out;
+                    if (stale) {
+                        // Cache invalidated mid-render (e.g. memory warning):
+                        // request again so this view is not left on an old value.
+                        LCWSetBlurredImage(v, wait.source, wait.blur);
+                        continue;
+                    }
+                    if (out && v.image != out) v.image = out;
                 }
             });
             @synchronized(LCWBlurLock()) {
@@ -616,7 +666,7 @@ static void LCWSetBlurredImage(UIImageView *view, UIImage *source, CGFloat blur)
 
     if (!source || v <= 0.001) {
         @synchronized(LCWBlurLock()) {
-            gLCWBlurPendingSource = nil;
+            LCWDropPendingIfOrphaned();
         }
         view.image = nil;
         view.hidden = YES;
@@ -627,7 +677,7 @@ static void LCWSetBlurredImage(UIImageView *view, UIImage *source, CGFloat blur)
     UIImage *cached = LCWBlurCacheGet(key);
     if (cached) {
         @synchronized(LCWBlurLock()) {
-            gLCWBlurPendingSource = nil;
+            LCWDropPendingIfOrphaned();
         }
         if (view.image != cached) view.image = cached;
         return;
@@ -1458,7 +1508,7 @@ static const CGFloat kLCWPreviewRing = 4.0;
     [self refreshPreview];
     // Cold-start: build the CI context, base, mip pyramid and current blur
     // strength now, so the first slider move is a warm cache lookup.
-    LCWBlurPrewarm(LCWWallpaperImage(), (CGFloat)LCWNumber(LCWPrefBlur, 0.0));
+    LCWBlurEnsureWarm(LCWWallpaperImage(), (CGFloat)LCWNumber(LCWPrefBlur, 0.0));
 }
 
 - (void)refreshPreview {
@@ -1630,7 +1680,7 @@ static const CGFloat kLCWPreviewRing = 4.0;
                     LCWNotifyChanged();
                     // Prepare the base, mip pyramid and current strength while
                     // the user is still dismissing the picker.
-                    LCWBlurPrewarm(LCWWallpaperImage(), (CGFloat)LCWNumber(LCWPrefBlur, 0.0));
+                    LCWBlurEnsureWarm(LCWWallpaperImage(), (CGFloat)LCWNumber(LCWPrefBlur, 0.0));
                 });
             });
         });
@@ -1737,5 +1787,7 @@ static void LCWallpaperAddOnInstall(void) {
             gOrigTVLayout = method_getImplementation(tvLayout);
             method_setImplementation(tvLayout, (IMP)LCWTVLayoutSubviews);
         }
+        // If a wallpaper is already on disk, populate the shared blur cache now.
+        LCWBlurStartupWarm();
     });
 }
